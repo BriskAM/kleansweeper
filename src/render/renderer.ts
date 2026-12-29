@@ -10,10 +10,10 @@ const DIGITS = '012345678'
 const OPEN_MS = 340
 const RIPPLE_MS = 26
 /** Corner radius and flag inset, as a share of one cell. */
-const ROUND = 0.2
+const ROUND = 0.22
 const INSET = 0.07
 
-const FONT = '"Bricolage Grotesque Variable", system-ui, sans-serif'
+const FONT = '"Figtree Variable", system-ui, sans-serif'
 
 /** A rounded rectangle on screen that the board can grow out of. */
 export interface Frame { x: number; y: number; w: number; h: number; r: number }
@@ -50,6 +50,9 @@ export class Renderer {
   private away = new Float32Array(0)
   private busyUntil = 0
   private later: { at: number; run: () => void }[] = []
+  private still = true
+  /** Exact centre of each digit in font units, measured once the font is there. */
+  private digits: { dx: number; dy: number }[] | null = null
   private pressed: number[] = []
   private hovered: number | null = null
   private win: { at: number; origin: number } | null = null
@@ -110,6 +113,12 @@ export class Renderer {
   announce() {
     this.onPalette(this.pal)
     this.onTheme(this.pal)
+  }
+
+  /** Measure the digits again, once the real font has replaced the fallback. */
+  fontReady() {
+    this.digits = null
+    this.wake()
   }
 
   setMarks(mine: string, flag: string) {
@@ -280,6 +289,7 @@ export class Renderer {
     const springs = [this.flag, this.press, this.hover, this.dim]
     for (const s of springs) s.step(dt)
     let busy = this.camera.step(now, dt)
+    this.still = !busy && !this.camera.held && !this.iris
 
     if (this.game && this.game.status !== 'ready' && this.prompt > 0) this.prompt = Math.max(0, this.prompt - dt * 6)
     if (this.theme) {
@@ -349,6 +359,9 @@ export class Renderer {
   private board(now: number, g: Game) {
     const { ctx, pal, camera: cam, away } = this
     const s = cam.s
+    // At rest every tile edge sits on a whole device pixel, so edges are crisp and even.
+    // While moving, exact positions are smoother.
+    const snap = this.still ? (v: number) => Math.round(v * this.dpr) / this.dpr : (v: number) => v
     let ox = cam.x
     let oy = cam.y
     if (this.blast && !this.calm) {
@@ -359,6 +372,8 @@ export class Renderer {
         oy += Math.cos(t * 31) * a * 0.6
       }
     }
+    const X = (x: number) => snap(ox + x * s)
+    const Y = (y: number) => snap(oy + y * s)
     const { w, h } = g
     const x0 = Math.max(0, Math.floor(-ox / s))
     const y0 = Math.max(0, Math.floor(-oy / s))
@@ -371,7 +386,7 @@ export class Renderer {
       for (let x = Math.max(0, x0 - 1); x <= Math.min(w - 1, x1 + 1); x++) {
         const i = y * w + x
         const at = this.openAt[i]
-        away[i] = at ? clamp((now - at) / OPEN_MS, 0, 1) : clamp(this.flag.x[i], 0, 1)
+        away[i] = i === this.blast?.origin ? 1 : at ? clamp((now - at) / OPEN_MS, 0, 1) : clamp(this.flag.x[i], 0, 1)
       }
     const gone = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? 1 : away[y * w + x])
     const loose = (i: number) => away[i] > 0 || this.press.x[i] > 0.004 || this.hover.x[i] > 0.004
@@ -385,14 +400,14 @@ export class Renderer {
       let run = -1
       const flush = (end: number) => {
         if (run < 0) return
-        ctx.rect(ox + run * s, oy + y * s, (end - run) * s + (slab(end, y) ? lap : 0), s + (this.solidRow(run, end, y + 1, slab) ? lap : 0))
+        ctx.rect(X(run), Y(y), X(end) - X(run) + (slab(end, y) ? lap : 0), Y(y + 1) - Y(y) + (this.solidRow(run, end, y + 1, slab) ? lap : 0))
         run = -1
       }
       for (let x = x0; x <= x1 + 1; x++) {
         const inside = x <= x1 && !loose(y * w + x)
         if (!inside) {
           flush(x)
-          if (x <= x1) this.fillets(ox + x * s, oy + y * s, s, R, x, y, gone)
+          if (x <= x1) this.fillets(X(x), Y(y), X(x + 1), Y(y + 1), R, x, y, gone)
           continue
         }
         const up = gone(x, y - 1), dn = gone(x, y + 1), lf = gone(x - 1, y), rt = gone(x + 1, y)
@@ -404,7 +419,7 @@ export class Renderer {
           continue
         }
         flush(x)
-        ctx.roundRect(ox + x * s, oy + y * s, s + (slab(x + 1, y) ? lap : 0), s + (slab(x, y + 1) ? lap : 0), [tl * R, tr * R, br * R, bl * R])
+        ctx.roundRect(X(x), Y(y), X(x + 1) - X(x) + (slab(x + 1, y) ? lap : 0), Y(y + 1) - Y(y) + (slab(x, y + 1) ? lap : 0), [tl * R, tr * R, br * R, bl * R])
       }
     }
     // 2. Loose tiles: pressed, hovered, or on their way out.
@@ -424,7 +439,7 @@ export class Renderer {
     ctx.fillStyle = css(pal.tile)
     ctx.fill()
 
-    this.flags(now, g, ox, oy, x0, y0, x1, y1)
+    this.flags(now, g, ox, oy, x0, y0, x1, y1, X, Y)
     this.numbers(now, g, ox, oy, x0, y0, x1, y1)
     if (this.blast) this.mines(now, g, ox, oy, x0, y0, x1, y1)
     if (this.prompt > 0) this.tapPrompt(g, ox, oy)
@@ -444,7 +459,7 @@ export class Renderer {
   }
 
   /** Rounds the inner corners of holes, so an opening looks carved out. */
-  private fillets(px: number, py: number, s: number, R: number, x: number, y: number, gone: (x: number, y: number) => number) {
+  private fillets(left: number, top: number, right: number, bottom: number, R: number, x: number, y: number, gone: (x: number, y: number) => number) {
     const { ctx } = this
     const mine = gone(x, y)
     if (mine <= 0) return
@@ -452,8 +467,8 @@ export class Renderer {
       for (const sy of [-1, 1]) {
         const r = R * mine * (1 - Math.max(gone(x + sx, y), gone(x, y + sy), gone(x + sx, y + sy)))
         if (r < 0.3) continue
-        const cx = sx < 0 ? px : px + s
-        const cy = sy < 0 ? py : py + s
+        const cx = sx < 0 ? left : right
+        const cy = sy < 0 ? top : bottom
         const o = 0.5
         // Both windings must match the other shapes, or the overlap would cut a hole.
         const pts: [number, number][] = [[cx - sx * r, cy], [cx, cy - sy * r]]
@@ -472,7 +487,7 @@ export class Renderer {
     return clamp((now - this.win.at - this.gap(i, this.win.origin) * 34) / 520, 0, 1)
   }
 
-  private flags(now: number, g: Game, ox: number, oy: number, x0: number, y0: number, x1: number, y1: number) {
+  private flags(now: number, g: Game, ox: number, oy: number, x0: number, y0: number, x1: number, y1: number, X: (x: number) => number, Y: (y: number) => number) {
     const { ctx, pal, camera: { s } } = this
     const { w, h } = g
     const f = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h || this.openAt[y * w + x] ? 0 : clamp(this.flag.x[y * w + x], 0, 1))
@@ -492,10 +507,10 @@ export class Renderer {
         const p = s * INSET * raw + sink
         const side = (j: number) => p * (1 - j) - (j >= 1 && !sink ? 0.4 : 0)
         const l = side(joinL), r = side(joinR), u = side(joinU), d = side(joinD)
-        const R = s * ROUND
+        const R = s * (ROUND - INSET)
         const corner = (a: number, b: number) => R * Math.min(1, t * 3) * (1 - Math.max(a, b))
         const path = t >= 1 && !this.win ? settled : new Path2D()
-        path.roundRect(ox + x * s + l, oy + y * s + u, s - l - r, s - u - d,
+        path.roundRect(X(x) + l, Y(y) + u, X(x + 1) - X(x) - l - r, Y(y + 1) - Y(y) - u - d,
           [corner(joinU, joinL), corner(joinU, joinR), corner(joinD, joinR), corner(joinD, joinL)])
         if (path === settled) continue
         const won = this.wave(now, i)
@@ -546,6 +561,12 @@ export class Renderer {
     ctx.save()
     ctx.font = `650 ${unit}px ${FONT}`
     const m = ctx.getTransform()
+    // Centre the ink of each digit, not its box: a 1 has uneven space around it.
+    ctx.textAlign = 'center'
+    const digits = (this.digits ??= [...DIGITS].map((d) => {
+      const b = ctx.measureText(d)
+      return { dx: (b.actualBoundingBoxLeft - b.actualBoundingBoxRight) / 2, dy: (b.actualBoundingBoxAscent - b.actualBoundingBoxDescent) / 2 }
+    }))
     ctx.textAlign = 'center'
     ctx.textBaseline = 'alphabetic'
     const colours = this.colourNumbers ? numberColors(pal.dark) : null
@@ -564,7 +585,7 @@ export class Renderer {
         ctx.globalAlpha = clamp(e * 1.5, 0, 1) * (this.dimDone ? lerp(1, 0.36, clamp(this.dim.x[i], 0, 1) * (1 - hop)) : 1)
         ctx.fillStyle = hop > 0 ? css(mix(inks[n - 1], pal.tile, hop)) : inkCss[n - 1]
         ctx.setTransform(m.a * base * k, 0, 0, m.d * base * k, m.e + m.a * (ox + (x + 0.5) * s), m.f + m.d * (oy + (y + 0.5) * s))
-        ctx.fillText(DIGITS[n], 0, unit * 0.348)
+        ctx.fillText(DIGITS[n], digits[n].dx, digits[n].dy)
       }
     ctx.restore()
     ctx.globalAlpha = 1
@@ -593,10 +614,10 @@ export class Renderer {
         const cx = ox + (x + 0.5) * s
         const cy = oy + (y + 0.5) * s
         if (i === origin) {
-          const size = s * lerp(0.7, 0.98, k)
+          const size = s * (1 - 2 * INSET) * lerp(0.7, 1, k)
           ctx.fillStyle = css(pal.danger)
           ctx.beginPath()
-          ctx.roundRect(cx - size / 2, cy - size / 2, size, size, s * ROUND)
+          ctx.roundRect(cx - size / 2, cy - size / 2, size, size, s * (ROUND - INSET))
           ctx.fill()
         }
         ctx.save()
@@ -647,22 +668,23 @@ export class Renderer {
     const box = (i: number, grow: number) => {
       const size = s * grow
       ctx.beginPath()
-      ctx.roundRect(ox + ((i % g.w) + 0.5) * s - size / 2, oy + (Math.floor(i / g.w) + 0.5) * s - size / 2, size, size, s * ROUND * 1.4)
+      ctx.roundRect(ox + ((i % g.w) + 0.5) * s - size / 2, oy + (Math.floor(i / g.w) + 0.5) * s - size / 2, size, size, s * ROUND)
     }
     const around = data.sources.length && stage < 3 ? data.sources : [...data.wrong, ...data.safe, ...data.mines, ...data.sources]
     if (stage === 1) {
+      // The frame follows cell edges and stays on the board, so it never cuts through a number.
       const xs = around.map((i) => i % g.w)
       const ys = around.map((i) => Math.floor(i / g.w))
-      const pad = 1.1 + beat * 0.12 + (1 - show) * 0.8
-      const l = Math.min(...xs) - pad, r = Math.max(...xs) + 1 + pad
-      const t = Math.min(...ys) - pad, b = Math.max(...ys) + 1 + pad
+      const l = Math.max(0, Math.min(...xs) - 1), r = Math.min(g.w, Math.max(...xs) + 2)
+      const t = Math.max(0, Math.min(...ys) - 1), b = Math.min(g.h, Math.max(...ys) + 2)
       ctx.globalAlpha = show
       ctx.beginPath()
-      ctx.roundRect(ox + l * s, oy + t * s, (r - l) * s, (b - t) * s, s * 0.6)
-      ctx.lineWidth = Math.max(3, s * 0.1)
+      ctx.roundRect(ox + l * s, oy + t * s, (r - l) * s, (b - t) * s, s * ROUND)
+      ctx.lineWidth = Math.max(5, s * 0.14)
       ctx.strokeStyle = css(pal.bg)
       ctx.stroke()
-      ctx.lineWidth = Math.max(1.5, s * 0.055)
+      ctx.lineWidth = Math.max(2.5, s * 0.07)
+      ctx.globalAlpha = show * (0.65 + 0.35 * beat)
       ctx.strokeStyle = css(pal.fg)
       ctx.stroke()
       ctx.globalAlpha = 1

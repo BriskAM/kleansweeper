@@ -118,8 +118,8 @@
     const safe = (side: string) => parseFloat(css.getPropertyValue(`--safe-${side}`)) || 0
     const rail = railQuery.matches
     r.camera.insets = {
-      top: safe('top') + (rail ? 14 : 76), bottom: safe('bottom') + (ended ? 232 : hint ? (rail ? 190 : 270) : rail ? 14 : 104),
-      left: safe('left') + (rail ? 142 : 12), right: safe('right') + (rail ? 14 : 12),
+      top: safe('top') + (rail ? 16 : 64), bottom: safe('bottom') + (ended ? 224 : hint ? (rail ? 184 : 264) : rail ? 16 : 104),
+      left: safe('left') + (rail ? 164 : 16), right: safe('right') + 16,
     }
     // A mouse can hit much smaller cells than a finger.
     r.camera.comfort = matchMedia('(pointer: coarse)').matches ? (Math.min(innerWidth, innerHeight) >= 700 ? 46 : 38) : 24
@@ -127,7 +127,7 @@
   const railQuery = matchMedia('(min-width: 860px), (orientation: landscape) and (max-height: 500px)')
   const cardFrame = (): Frame => {
     const b = card!.getBoundingClientRect()
-    return { x: b.x, y: b.y, w: b.width, h: b.height, r: 24 }
+    return { x: b.x, y: b.y, w: b.width, h: b.height, r: parseFloat(getComputedStyle(card!).borderTopLeftRadius) }
   }
   const wait = (ms: number) => new Promise((ok) => setTimeout(ok, calm ? 0 : ms))
 
@@ -188,7 +188,7 @@
     const me = visit
     const fresh = new Game(replay ? old : level)
     const c = r.camera
-    const at = { x: c.x + (old.w * c.s) / 2 - 34, y: c.y + (old.h * c.s) / 2 - 34, w: 68, h: 68, r: 18 }
+    const at = { x: c.x + (old.w * c.s) / 2 - 34, y: c.y + (old.h * c.s) / 2 - 34, w: 68, h: 68, r: 20 }
     ended = false
     await r.setIris(at, false)
     if (me !== visit) return
@@ -522,7 +522,7 @@
     ready = true
     insets()
     r.resize()
-    document.fonts.load('650 20px "Bricolage Grotesque Variable"', '12345678').then(() => r.wake())
+    document.fonts.load('650 20px "Figtree Variable"', '12345678').then(() => r.fontReady())
     loadRecords().then((v) => (records = v))
     loadSessions().then((v) => {
       sessions = v
@@ -608,8 +608,8 @@
   <header class="bar" transition:fade={{ duration: ms(240) }}>
     <button class="tool" onclick={back} aria-label="Pause and go to menu"><Icon name="back" /></button>
     <div class="facts">
-      <span class="left"><Glyph kind="flag" id={settings.flag} size={22} /><b>{minesLeft}</b></span>
-      <span class="time"><Icon name="clock" size={21} /><b>{clock(seconds)}</b></span>
+      <span class="left"><Glyph kind="flag" id={settings.flag} size={24} /><b>{minesLeft}</b></span>
+      <span class="time"><Icon name="clock" size={24} /><b>{clock(seconds)}</b></span>
     </div>
     <button class="tool" onclick={() => openSheet('look')} aria-label="Look"><Icon name="look" /></button>
   </header>
@@ -617,10 +617,10 @@
   {#if !ended}
     <div class="dock" transition:fly={{ y: ms(railQuery.matches ? 0 : 100), x: ms(railQuery.matches ? -110 : 0), duration: ms(380), easing: cubicOut }}>
       <div class="seg modes" role="radiogroup" aria-label="What a tap does" style:--n="2" style:--at={tool === 'dig' ? 0 : 1}>
-        <button role="radio" aria-checked={tool === 'dig'} onclick={() => (tool = tool === 'dig' ? 'flag' : 'dig')}><Icon name="dig" size={25} /><span>Dig<small>{tool === 'dig' ? verbs[0] : verbs[1]}</small></span></button>
-        <button role="radio" aria-checked={tool === 'flag'} onclick={() => (tool = tool === 'flag' ? 'dig' : 'flag')}><Glyph kind="flag" id={settings.flag} size={25} /><span>Flag<small>{tool === 'flag' ? verbs[0] : verbs[1]}</small></span></button>
+        <button role="radio" aria-checked={tool === 'dig'} onclick={() => (tool = tool === 'dig' ? 'flag' : 'dig')}><Icon name="dig" size={24} /><span>Dig<small>{tool === 'dig' ? verbs[0] : verbs[1]}</small></span></button>
+        <button role="radio" aria-checked={tool === 'flag'} onclick={() => (tool = tool === 'flag' ? 'dig' : 'flag')}><Glyph kind="flag" id={settings.flag} size={24} /><span>Flag<small>{tool === 'flag' ? verbs[0] : verbs[1]}</small></span></button>
       </div>
-      <button class="ask" onclick={askHint} disabled={status !== 'playing'} aria-label={settings.freeHints ? 'Hint' : `Hint. You have ${hints(wallet)}`}><Icon name="bulb" size={26} /><b>{settings.freeHints ? '∞' : wallet / 10}</b></button>
+      <button class="ask" onclick={askHint} disabled={status !== 'playing'} aria-label={settings.freeHints ? 'Hint' : `Hint. You have ${hints(wallet)}`}><Icon name="bulb" size={24} /><b>{settings.freeHints ? '∞' : wallet / 10}</b></button>
       <div class="zoom">
         <button class="tool" onclick={() => zoom(1.3)} aria-label="Zoom in"><Icon name="plus" /></button>
         <button class="tool" onclick={() => zoom(1 / 1.3)} aria-label="Zoom out"><Icon name="minus" /></button>
@@ -720,60 +720,59 @@
   canvas:not(.live) { pointer-events: none; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-  .bar { position: fixed; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; padding: calc(var(--safe-top) + 8px) calc(var(--safe-right) + 10px) 8px calc(var(--safe-left) + 10px); background: var(--bg); }
-  .facts { display: flex; gap: 22px; font-size: 21px; }
-  .facts span { display: flex; align-items: center; gap: 7px; }
-  .facts b { min-width: 2ch; }
-  .time b { min-width: 3.2ch; }
+  /* Buttons are 48 wide with a 24 icon, so pulling them out by 12 puts the icon on the gutter. */
+  .bar { position: fixed; top: 0; left: 0; right: 0; display: grid; grid-template-columns: var(--h) 1fr var(--h); align-items: center; padding: calc(var(--safe-top) + 4px) calc(var(--safe-right) + var(--g) - 12px) 4px calc(var(--safe-left) + var(--g) - 12px); background: var(--bg); }
+  .facts { display: flex; justify-content: center; gap: 24px; font-size: 20px; line-height: 1; }
+  .facts span { display: flex; align-items: center; gap: 8px; }
 
-  .dock { position: fixed; left: 50%; translate: -50% 0; bottom: calc(var(--safe-bottom) + 14px); width: min(420px, calc(100% - 24px)); box-sizing: border-box; display: flex; gap: 6px; padding: 7px; background: var(--bg); border-radius: var(--r-l); box-shadow: 0 4px 28px rgb(0 0 0 / 0.26); }
+  .dock { position: fixed; left: 0; right: 0; margin: auto; bottom: calc(var(--safe-bottom) + var(--g)); width: min(440px, calc(100% - 2 * var(--g))); box-sizing: border-box; display: flex; gap: 8px; padding: 8px; background: var(--bg); border-radius: var(--r-l); box-shadow: 0 2px 20px rgb(0 0 0 / 0.2); }
   .modes { flex: 1; background: var(--raise); }
-  .modes button { height: 56px; display: flex; align-items: center; justify-content: center; gap: 9px; text-align: left; font-size: 18px; line-height: 1.05; }
-  .modes small { display: block; font-size: 13.5px; font-weight: 450; margin-top: 2px; }
-  .ask { flex: none; min-width: 78px; padding: 0 12px; display: flex; align-items: center; justify-content: center; gap: 5px; border: 0; border-radius: var(--r-m); background: var(--raise); font-size: 18px; transition: transform var(--spring); }
-  .ask:active:not(:disabled) { transform: scale(0.93); }
+  .modes button { height: var(--h); display: flex; align-items: center; justify-content: center; gap: 10px; text-align: left; font-weight: 700; line-height: 1.15; }
+  .modes small { display: block; font-size: 13px; font-weight: 500; }
+  .ask { flex: none; width: 88px; padding: 0; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: var(--r-m); background: var(--raise); font-size: 17px; transition: transform var(--spring); }
+  .ask:active:not(:disabled) { transform: scale(0.95); }
   .zoom { display: none; }
 
-  .card { position: fixed; left: var(--rail, 0px); right: 0; margin: auto; bottom: calc(var(--safe-bottom) + 100px); width: min(420px, calc(100% - var(--rail, 0px) - 24px)); box-sizing: border-box; background: var(--bg); border-radius: var(--r-l); padding: 18px; box-shadow: 0 4px 28px rgb(0 0 0 / 0.26); }
-  .hint p { margin: 0 4px 14px; font-size: 17px; line-height: 1.4; }
-  .hint div { display: flex; justify-content: flex-end; gap: 8px; }
-  .hint .btn { height: 46px; }
-  .hint .btn small { margin-left: 9px; font-size: 15px; font-weight: 500; }
-  .end { bottom: calc(var(--safe-bottom) + 12px); box-shadow: none; text-align: center; }
-  .end h1 { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 14px; }
-  .end p { margin: -8px 0 14px; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 17px; }
-
-  .end .btn { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .card { position: fixed; left: var(--rail, 0px); right: 0; margin: auto; bottom: calc(var(--safe-bottom) + var(--g) + 80px); width: min(440px, calc(100% - var(--rail, 0px) - 2 * var(--g))); box-sizing: border-box; background: var(--bg); border-radius: var(--r-l); padding: var(--pad); box-shadow: 0 2px 20px rgb(0 0 0 / 0.2); }
+  .hint div { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+  .hint .btn small { font-size: 15px; font-weight: 500; }
+  .end { bottom: calc(var(--safe-bottom) + var(--g)); padding: 0; background: none; border-radius: 0; box-shadow: none; text-align: center; }
+  .end h1 { font-size: 26px; line-height: 1.2; font-weight: 800; letter-spacing: -0.02em; margin: 0 0 16px; }
+  .end p { margin: -8px 0 16px; display: flex; align-items: center; justify-content: center; gap: 6px; }
   .wide { grid-column: 1 / 3; }
 
-  .toast { position: fixed; z-index: 20; top: calc(var(--safe-top) + 78px); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 40px); box-sizing: border-box; background: var(--fg); color: var(--bg); padding: 13px 18px; border-radius: var(--r-m); font-weight: 550; text-align: center; }
+  .toast { position: fixed; z-index: 20; top: calc(var(--safe-top) + 72px); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 2 * var(--g)); box-sizing: border-box; background: var(--fg); color: var(--bg); padding: 12px 16px; border-radius: var(--r-m); font-weight: 550; text-align: center; }
 
-  /* PC, landscape tablets and phones on their side: one rail on the left, full height for the board. */
+  /* PC, landscape tablets and phones on their side: one rail, with every icon on the same vertical line. */
   @media (min-width: 860px), (orientation: landscape) and (max-height: 500px) {
-    .bar, .dock { --w: 118px; left: calc(var(--safe-left) + 10px); right: auto; width: var(--w); box-sizing: border-box; background: none; padding: 0; box-shadow: none; }
-    .card { --rail: calc(var(--safe-left) + 128px); bottom: calc(var(--safe-bottom) + 14px); }
-    .bar { top: calc(var(--safe-top) + 12px); flex-wrap: wrap; justify-content: space-between; gap: 14px 0; }
-    .facts { order: 3; flex-direction: column; gap: 8px; width: 100%; font-size: 20px; padding-left: 8px; }
-    .dock { translate: none; flex-direction: column; bottom: calc(var(--safe-bottom) + 12px); }
+    .bar, .dock { --w: 132px; left: calc(var(--safe-left) + var(--g)); right: auto; margin: 0; width: var(--w); box-sizing: border-box; background: none; padding: 0; box-shadow: none; border-radius: 0; }
+    .card { --rail: calc(var(--safe-left) + 148px); bottom: calc(var(--safe-bottom) + var(--g)); }
+    .bar { top: calc(var(--safe-top) + var(--g)); grid-template-columns: var(--h) var(--h); justify-content: space-between; row-gap: 12px; }
+    .facts { order: 3; grid-column: 1 / 3; flex-direction: column; gap: 12px; padding-left: 12px; }
+    .facts span { height: 24px; }
+    .dock { flex-direction: column; bottom: calc(var(--safe-bottom) + var(--g)); }
     .modes { grid-template-columns: 1fr; flex: none; --x: 0; --y: var(--at); }
     .modes::before { width: auto; right: 4px; bottom: auto; height: calc((100% - 8px) / 2); }
-    .modes button { padding: 0 4px; gap: 6px; font-size: 16px; height: 58px; }
-    .modes small { font-size: 13px; white-space: nowrap; }
-    .ask { height: 52px; }
+    .modes button { justify-content: flex-start; padding: 0 0 0 8px; }
+    .modes small { white-space: nowrap; }
+    .ask { width: auto; height: var(--h); justify-content: flex-start; padding: 0 0 0 12px; gap: 10px; }
   }
-  @media (min-width: 860px) and (min-height: 620px) { .zoom { display: grid; justify-items: center; background: var(--raise); border-radius: var(--r-m); } }
-  @media (orientation: landscape) and (max-height: 500px) { .facts { gap: 4px; } .bar { row-gap: 6px; } .modes button { height: 48px; } }
+  @media (min-width: 860px) and (min-height: 620px) {
+    .zoom { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--raise); border-radius: var(--r-m); }
+    .zoom .tool { width: auto; }
+  }
+  @media (orientation: landscape) and (max-height: 500px) { .bar { row-gap: 4px; } .facts { gap: 4px; } }
 
-  .stat { margin-bottom: 26px; }
-  .stat h3 { margin-top: 10px; }
-  .meter { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; margin-bottom: 14px; }
-  .meter i { display: block; height: 100%; border-radius: 5px; background: var(--tile); }
+  .stat { margin-bottom: 28px; }
+  .stat h3 { margin-top: 8px; }
+  .meter { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin-bottom: 14px; }
+  .meter i { display: block; height: 100%; border-radius: 4px; background: var(--tile); }
   dl { margin: 0; }
   .stat dl { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 24px; }
   .stat dl div { display: flex; justify-content: space-between; }
   dt { color: var(--soft); }
   dd { margin: 0; }
-  .lead { font-size: 18px; line-height: 1.45; margin: 4px 0 14px; }
-  .help div { display: grid; grid-template-columns: 110px 1fr; gap: 14px; padding: 8px 0; line-height: 1.4; }
+  .lead { font-size: 17px; margin: 0 0 12px; }
+  .help div { display: grid; grid-template-columns: 112px 1fr; gap: 16px; padding: 8px 0; }
   a { color: inherit; }
 </style>

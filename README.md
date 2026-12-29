@@ -47,4 +47,4 @@ Planned features and the hint economy are in [docs/IDEAS.md](docs/IDEAS.md).
 
 ## Licence
 
-[GPL-3.0-or-later](LICENSE). The Bricolage Grotesque font is under the SIL Open Font License.
+[GPL-3.0-or-later](LICENSE). The Figtree font is under the SIL Open Font License.

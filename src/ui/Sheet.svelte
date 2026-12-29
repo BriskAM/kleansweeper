@@ -41,11 +41,11 @@
   .clear .scrim { background: none; }
   .sheet { position: relative; width: min(520px, 100%); box-sizing: border-box; max-height: 84dvh; display: flex; flex-direction: column; background: var(--raise); border-radius: var(--r-l) var(--r-l) 0 0; outline: 0; padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 0 44px rgb(0 0 0 / 0.24); }
   .clear .sheet { max-height: 62dvh; }
-  header { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 8px 24px; }
-  h2 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
-  .body { overflow-y: auto; padding: 4px 24px 26px; overscroll-behavior: contain; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 12px calc(var(--pad) - 12px) 4px var(--pad); }
+  h2 { margin: 0; font-size: 24px; line-height: 1; font-weight: 800; letter-spacing: -0.02em; }
+  .body { overflow-y: auto; padding: 4px var(--pad) var(--pad); overscroll-behavior: contain; }
   @media (min-width: 860px) {
-    .wrap { justify-items: end; align-items: stretch; padding: 14px; }
+    .wrap { justify-items: end; align-items: stretch; padding: var(--g); }
     .sheet, .clear .sheet { width: 420px; max-height: none; border-radius: var(--r-l); }
   }
 </style>
