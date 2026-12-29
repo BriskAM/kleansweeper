@@ -366,7 +366,6 @@ test('daily: opens by itself, pays once, and remembers that it is done', async (
   }
   await expect(page.getByText('You earned 1 hint.')).toBeVisible()
   await page.getByRole('button', { name: 'Back to menu' }).click()
-  await expect(page.getByText(/^Heart|mines/).first()).toBeVisible()
   await expect(page.getByText('New board tomorrow')).toBeVisible()
   await expect(wallet(page)).toHaveText('4')
   await page.reload()

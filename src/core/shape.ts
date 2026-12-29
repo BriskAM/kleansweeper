@@ -110,10 +110,3 @@ export function centre({ hole }: Pick<Shape, 'hole'>, w: number, h: number): num
     }
   return best
 }
-
-/** Turns a shape on its side, for wide screens. */
-export function turn(hole: Uint8Array, w: number, h: number): Uint8Array {
-  const out = new Uint8Array(w * h)
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out[x * h + y] = hole[y * w + x]
-  return out
-}

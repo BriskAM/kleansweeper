@@ -462,6 +462,8 @@ export class Renderer {
     const loose = (i: number) => away[i] > 0 || this.press.x[i] > 0.004
     const slab = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && !loose(y * w + x)
 
+    if (g.hole) this.floor(g, X, Y, this.round * s)
+
     // 1. The slab: every untouched tile, drawn as one path so there are no seams.
     const R = this.round * s
     const lap = 0.6
@@ -540,6 +542,22 @@ export class Renderer {
         ctx.roundRect(X(x) + p, Y(y) + p, X(x + 1) - X(x) - 2 * p, Y(y + 1) - Y(y) - 2 * p, s * this.inner)
         ctx.fill()
       }
+  }
+
+  /** A faint ground under an irregular board, so its outline stays clear after the tiles are gone. */
+  private floor(g: Game, X: (x: number) => number, Y: (y: number) => number, R: number) {
+    const { ctx, pal } = this
+    const { w, h } = g
+    const none = (x: number, y: number) => x < 0 || y < 0 || x >= w || y >= h || g.hole![y * w + x] === 1
+    ctx.beginPath()
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        if (none(x, y)) continue
+        const u = none(x, y - 1), d = none(x, y + 1), l = none(x - 1, y), r = none(x + 1, y)
+        ctx.roundRect(X(x), Y(y), X(x + 1) - X(x) + (r ? 0 : 0.6), Y(y + 1) - Y(y) + (d ? 0 : 0.6), [u && l ? R : 0, u && r ? R : 0, d && r ? R : 0, d && l ? R : 0])
+      }
+    ctx.fillStyle = css(mix(pal.bg, pal.fg, 0.07))
+    ctx.fill()
   }
 
   private solidRow(from: number, to: number, y: number, slab: (x: number, y: number) => boolean) {

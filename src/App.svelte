@@ -87,7 +87,7 @@
     if (l.id === 'daily') return shaped(l, daySeed(day))
     if (l.id === 'irregular') {
       const saved = sessions.irregular?.board
-      return saved ? { ...l, w: saved.w, h: saved.h, mines: saved.mines, hole: saved.hole, shape: saved.shape } : shaped(l, shapeSeed, wide)
+      return saved ? { ...l, w: saved.w, h: saved.h, mines: saved.mines, hole: saved.hole, shape: saved.shape } : shaped(l, shapeSeed)
     }
     return wide ? { ...l, w: l.h, h: l.w } : l
   })
@@ -156,7 +156,7 @@
   function nextBoard(): Level {
     if (level.id !== 'irregular') return level
     const l = LEVELS.find((l) => l.id === 'irregular')!
-    const out = shaped(l, shapeSeed, wide)
+    const out = shaped(l, shapeSeed)
     shapeSeed = roll()
     return out
   }
