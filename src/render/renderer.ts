@@ -24,6 +24,7 @@ export class Renderer {
   calm = false
   dimDone = true
   colourNumbers = false
+  gridLines = true
   private marks = { mine: new Path2D(MINES[0].path), flag: new Path2D(FLAGS[0].path) }
   cursor: number | null = null
   /** Called on every frame of a theme change, so the page fades in step with the board. */
@@ -388,8 +389,9 @@ export class Renderer {
         const at = this.openAt[i]
         away[i] = i === this.blast?.origin ? 1 : at ? clamp((now - at) / OPEN_MS, 0, 1) : clamp(this.flag.x[i], 0, 1)
       }
-    const gone = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? 1 : away[y * w + x])
-    const loose = (i: number) => away[i] > 0 || this.press.x[i] > 0.004 || this.hover.x[i] > 0.004
+    // A pressed tile leaves a gap too, so its neighbours round their corners around it.
+    const gone = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? 1 : Math.max(away[y * w + x], clamp(this.press.x[y * w + x], 0, 1)))
+    const loose = (i: number) => away[i] > 0 || this.press.x[i] > 0.004
     const slab = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && !loose(y * w + x)
 
     // 1. The slab: every untouched tile, drawn as one path so there are no seams.
@@ -422,25 +424,28 @@ export class Renderer {
         ctx.roundRect(X(x), Y(y), X(x + 1) - X(x) + (slab(x + 1, y) ? lap : 0), Y(y + 1) - Y(y) + (slab(x, y + 1) ? lap : 0), [tl * R, tr * R, br * R, bl * R])
       }
     }
-    // 2. Loose tiles: pressed, hovered, or on their way out.
+    // 2. Loose tiles: pressed, or on their way out.
     for (let y = y0; y <= y1; y++)
       for (let x = x0; x <= x1; x++) {
         const i = y * w + x
         if (this.flag.x[i] > 0.004 && !this.openAt[i]) continue
         const t = away[i]
         if (t >= 1 || !loose(i)) continue
-        const sink = clamp(1 - 0.15 * this.press.x[i] - 0.05 * this.hover.x[i], 0.4, 1)
+        const sink = clamp(1 - 2 * INSET * this.press.x[i], 0.4, 1)
         const k = sink * (t < 0.28 ? 1 - 0.12 * outCubic(t / 0.28) : 0.88 * (1 - inCubic(clamp((t - 0.28) / 0.5, 0, 1))))
         if (k < 0.02) continue
         const size = s * k
         const lift = clamp((1 - k) * 8, 0, 1)
-        ctx.roundRect(ox + (x + 0.5) * s - size / 2, oy + (y + 0.5) * s - size / 2, size, size, size * lerp(ROUND * lift, 0.5, clamp((t - 0.3) / 0.45, 0, 1)))
+        // The gap has radius ROUND, so the tile inside it needs that radius minus the gap.
+        const round = Math.max(0, ROUND * lift - (1 - k) / 2) * s
+        ctx.roundRect(ox + (x + 0.5) * s - size / 2, oy + (y + 0.5) * s - size / 2, size, size, lerp(round, size / 2, clamp((t - 0.3) / 0.45, 0, 1)))
       }
     ctx.fillStyle = css(pal.tile)
     ctx.fill()
 
     this.flags(now, g, ox, oy, x0, y0, x1, y1, X, Y)
-    this.numbers(now, g, ox, oy, x0, y0, x1, y1)
+    this.glow(g, x0, y0, x1, y1, X, Y)
+    this.numbers(now, g, ox, oy, x0, y0, x1, y1, X, Y)
     if (this.blast) this.mines(now, g, ox, oy, x0, y0, x1, y1)
     if (this.prompt > 0) this.tapPrompt(g, ox, oy)
     if (this.hint) this.hintMarks(now, g, ox, oy)
@@ -451,6 +456,22 @@ export class Renderer {
       ctx.roundRect(ox + (this.cursor % w) * s + 1, oy + Math.floor(this.cursor / w) * s + 1, s - 2, s - 2, R)
       ctx.stroke()
     }
+  }
+
+  /** The tile under the mouse: a soft tint in the shape of a flag tile. The slab stays whole. */
+  private glow(g: Game, x0: number, y0: number, x1: number, y1: number, X: (x: number) => number, Y: (y: number) => number) {
+    const { ctx, pal, camera: { s } } = this
+    for (let y = y0; y <= y1; y++)
+      for (let x = x0; x <= x1; x++) {
+        const i = y * g.w + x
+        const v = clamp(this.hover.x[i], 0, 1)
+        if (v < 0.01 || this.openAt[i]) continue
+        const p = s * INSET * Math.max(1, this.press.x[i])
+        ctx.fillStyle = css(mix(pal.onTile, pal.fg, clamp(this.flag.x[i], 0, 1)), 0.14 * v)
+        ctx.beginPath()
+        ctx.roundRect(X(x) + p, Y(y) + p, X(x + 1) - X(x) - 2 * p, Y(y + 1) - Y(y) - 2 * p, s * (ROUND - INSET))
+        ctx.fill()
+      }
   }
 
   private solidRow(from: number, to: number, y: number, slab: (x: number, y: number) => boolean) {
@@ -503,7 +524,7 @@ export class Renderer {
         const t = clamp(raw, 0, 1)
         const joinL = Math.min(t, f(x - 1, y)), joinR = Math.min(t, f(x + 1, y))
         const joinU = Math.min(t, f(x, y - 1)), joinD = Math.min(t, f(x, y + 1))
-        const sink = s * (0.09 * Math.max(0, this.press.x[i]) + 0.03 * Math.max(0, this.hover.x[i]))
+        const sink = s * 0.09 * Math.max(0, this.press.x[i])
         const p = s * INSET * raw + sink
         const side = (j: number) => p * (1 - j) - (j >= 1 && !sink ? 0.4 : 0)
         const l = side(joinL), r = side(joinR), u = side(joinU), d = side(joinD)
@@ -537,11 +558,43 @@ export class Renderer {
     }
   }
 
-  private numbers(now: number, g: Game, ox: number, oy: number, x0: number, y0: number, x1: number, y1: number) {
+  /** Short lines between cleared cells. They stop before the corners, and joined flags have none. */
+  private grid(g: Game, x0: number, y0: number, x1: number, y1: number, X: (x: number) => number, Y: (y: number) => number) {
+    const { ctx, pal, away, dpr, camera: { s } } = this
+    if (s <= 14) return
+    const { w } = g
+    // A whole number of device pixels, so every line has the same weight.
+    const thick = Math.max(1, Math.round(s * 0.028 * dpr)) / dpr
+    const back = Math.floor((thick * dpr) / 2) / dpr
+    const cut = s * 0.2
+    const strength = 0.24
+    // Settled lines share one path. Only lines that are fading in are drawn alone.
+    const settled = new Path2D()
+    ctx.fillStyle = css(pal.fg)
+    const line = (i: number, j: number, l: number, t: number, wide: number, high: number) => {
+      const a = clamp((Math.min(away[i], away[j]) - 0.6) / 0.4, 0, 1)
+      if (a <= 0 || (!this.openAt[i] && !this.openAt[j])) return
+      if (a >= 1) return settled.rect(l, t, wide, high)
+      ctx.globalAlpha = strength * a
+      ctx.fillRect(l, t, wide, high)
+    }
+    for (let y = y0; y <= y1; y++)
+      for (let x = x0; x <= x1; x++) {
+        const i = y * w + x
+        if (x > 0) line(i - 1, i, X(x) - back, Y(y) + cut, thick, Y(y + 1) - Y(y) - 2 * cut)
+        if (y > 0) line(i - w, i, X(x) + cut, Y(y) - back, X(x + 1) - X(x) - 2 * cut, thick)
+      }
+    ctx.globalAlpha = strength
+    ctx.fill(settled)
+    ctx.globalAlpha = 1
+  }
+
+  private numbers(now: number, g: Game, ox: number, oy: number, x0: number, y0: number, x1: number, y1: number, X: (x: number) => number, Y: (y: number) => number) {
     const { ctx, pal, away, camera: { s } } = this
     const { w } = g
     // Small dots where four open cells meet: enough to count by, without a grid.
-    if (s > 14) {
+    if (this.gridLines) this.grid(g, x0, y0, x1, y1, X, Y)
+    else if (s > 14) {
       ctx.fillStyle = css(pal.fg)
       const r = Math.max(0.7, s * 0.022)
       for (let y = Math.max(1, y0); y <= y1; y++)

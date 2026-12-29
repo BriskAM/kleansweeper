@@ -87,6 +87,7 @@
     r.calm = calm
     r.dimDone = settings.dimDone
     r.colourNumbers = settings.colourNumbers
+    r.gridLines = settings.gridLines
     document.documentElement.classList.toggle('calm', calm)
     r.wake()
   })

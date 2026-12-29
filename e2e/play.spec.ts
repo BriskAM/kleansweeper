@@ -227,3 +227,17 @@ test('the tab icon and page follow light and dark', async ({ page }) => {
   await expect.poll(icon).not.toBe(dark)
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toMatch(/237, 241, 236/)
 })
+
+test('grid lines are on at first, can be turned off, and stay off', async ({ page }) => {
+  await page.goto('/')
+  const lines = () => page.evaluate(() => (window as any).ks.r.gridLines)
+  const toggle = page.getByRole('switch', { name: /^Grid lines/ })
+  expect(await lines()).toBe(true)
+  await page.getByRole('button', { name: 'Look', exact: true }).click()
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  expect(await lines()).toBe(false)
+  await page.reload()
+  await page.waitForFunction(() => (window as any).ks)
+  expect(await lines()).toBe(false)
+})

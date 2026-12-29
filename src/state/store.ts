@@ -14,6 +14,7 @@ export interface Settings {
   mine: string
   flag: string
   colourNumbers: boolean
+  gridLines: boolean
   freeHints: boolean
   level: LevelId
   mode: Mode
@@ -50,7 +51,7 @@ export type Records = Record<string, Record_>
 
 const DEFAULTS: Settings = {
   theme: 'pool', appearance: 'auto', own: { bg: '#1c2433', tile: '#7be0c3', fg: '#f4f7fb' }, mine: 'naval', flag: 'pennant',
-  colourNumbers: false, freeHints: false, level: 'easy', mode: 'fair', custom: { w: 12, h: 20, mines: 40 },
+  colourNumbers: false, gridLines: true, freeHints: false, level: 'easy', mode: 'fair', custom: { w: 12, h: 20, mines: 40 },
   autoFlag: true, dimDone: true, haptics: true, calm: false,
 }
 const KEY = 'kleansweeper.settings'

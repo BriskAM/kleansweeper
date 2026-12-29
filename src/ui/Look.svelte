@@ -51,6 +51,7 @@
   </div>
 {/each}
 
+<label class="row"><span><b>Grid lines</b><small>Short lines between cleared cells. Off shows small dots.</small></span><input type="checkbox" role="switch" bind:checked={settings.gridLines} /></label>
 <label class="row"><span><b>Coloured numbers</b><small>Give each number its own colour.</small></span><input type="checkbox" role="switch" bind:checked={settings.colourNumbers} /></label>
 
 <style>
