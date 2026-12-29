@@ -1,5 +1,45 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="assets/icon.svg" width="72" height="72" alt="">
 
-# kleansweeper
+# KleanSweeper
 
-Created in [T3 Code](https://t3.codes).
+A calm, smooth Minesweeper for phones and browsers. Free, open source, no ads, no account, and it works offline.
+
+**Play:** https://briskam.github.io/kleansweeper/
+
+## What makes it different
+
+- **No guessing by default.** Every board is checked by a solver before you see it, so logic is always enough. Very dense custom boards can fail this check, and the game tells you when that happens. Classic mode gives you fully random boards.
+- **Harder means more thinking.** The game makes several fair boards and keeps the one that suits the level: gentle for Easy, the most demanding for Hard and Extreme.
+- **Hints that teach.** A hint first shows you where to look, then why, and only then the answer.
+- **Made for thumbs.** Tap to dig, hold to flag, tap a number to finish its neighbours, drag and pinch to move around.
+- **Your progress stays with you.** Games resume where you left them. Stats are kept on your device and can be exported.
+- Ten themes, custom boards, full keyboard play and a reduced motion setting.
+
+## Install as an app
+
+- **iPhone and iPad:** open the link in Safari, tap Share, then Add to Home Screen.
+- **Android:** open the link in Chrome, open the menu, then choose Install or Add to Home screen.
+
+## Development
+
+```sh
+npm install
+npm run dev      # start the game locally
+npm test         # rules, solver and board generator
+npm run e2e      # full games in Chromium and WebKit
+npm run check    # types
+npm run build    # static site in dist/
+```
+
+The first browser test run needs `npx playwright install chromium webkit`.
+
+| Folder | What is in it |
+|---|---|
+| `src/core` | Rules, solver, generator and hints. Plain TypeScript with no browser code, apart from the small worker wrapper |
+| `src/render` | Canvas board, camera, springs and touch input |
+| `src/state` | Levels, saved progress and the generator worker |
+| `src/ui` | Small interface parts |
+
+## Licence
+
+[GPL-3.0-or-later](LICENSE). The Outfit font is under the SIL Open Font License.
