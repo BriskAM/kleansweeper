@@ -15,7 +15,7 @@ A calm, smooth Minesweeper for phones and browsers. Free, open source, no ads, n
 - **Your progress stays with you.** Games resume where you left them. Everything is kept on your device and fits in one export file.
 - **Share a board.** A link holds the whole board, so a friend can race you on the same one.
 - **Earn your hints.** Wins pay hints, and harder levels pay more. Pause an Extreme game, win a Medium, and spend what you earned. Unlimited hints is one switch away.
-- **Make it yours.** Ten soft themes, each with a light and a dark version, your own colours, optional grid lines, and a choice of mine and flag shapes. The browser tab icon follows your choice.
+- **Make it yours.** Ten soft themes, each with a light and a dark version, your own colours, optional grid lines, four corner styles, and a choice of mine and flag shapes. The browser tab icon follows your choice.
 - **Any screen.** Phone, tablet and PC layouts, with touch, mouse wheel and full keyboard play.
 
 ## Install as an app

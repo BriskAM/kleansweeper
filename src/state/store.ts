@@ -15,6 +15,8 @@ export interface Settings {
   flag: string
   colourNumbers: boolean
   gridLines: boolean
+  /** Corner radius of the board, as a share of one tile. */
+  corners: number
   freeHints: boolean
   level: LevelId
   mode: Mode
@@ -51,7 +53,7 @@ export type Records = Record<string, Record_>
 
 const DEFAULTS: Settings = {
   theme: 'pool', appearance: 'auto', own: { bg: '#1c2433', tile: '#7be0c3', fg: '#f4f7fb' }, mine: 'naval', flag: 'pennant',
-  colourNumbers: false, gridLines: true, freeHints: false, level: 'easy', mode: 'fair', custom: { w: 12, h: 20, mines: 40 },
+  colourNumbers: false, gridLines: true, corners: 0.22, freeHints: false, level: 'easy', mode: 'fair', custom: { w: 12, h: 20, mines: 40 },
   autoFlag: true, dimDone: true, haptics: true, calm: false,
 }
 const KEY = 'kleansweeper.settings'

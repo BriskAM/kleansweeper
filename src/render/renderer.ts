@@ -9,8 +9,7 @@ const TAU = Math.PI * 2
 const DIGITS = '012345678'
 const OPEN_MS = 340
 const RIPPLE_MS = 26
-/** Corner radius and flag inset, as a share of one cell. */
-const ROUND = 0.22
+/** Flag inset, as a share of one cell. */
 const INSET = 0.07
 
 const FONT = '"Figtree Variable", system-ui, sans-serif'
@@ -25,6 +24,9 @@ export class Renderer {
   dimDone = true
   colourNumbers = false
   gridLines = true
+  /** Corner radius as a share of one cell. `round` moves to `roundTo`, so a change is smooth. */
+  roundTo = 0.22
+  private round = 0.22
   private marks = { mine: new Path2D(MINES[0].path), flag: new Path2D(FLAGS[0].path) }
   cursor: number | null = null
   /** Called on every frame of a theme change, so the page fades in step with the board. */
@@ -64,6 +66,11 @@ export class Renderer {
   constructor(private readonly canvas: HTMLCanvasElement, theme: Colours) {
     this.ctx = canvas.getContext('2d', { alpha: false })!
     this.pal = palette(theme)
+  }
+
+  /** Radius inside the inset: parallel to the outer corner, but never sharper than a small corner needs. */
+  private get inner() {
+    return Math.max(this.round - INSET, Math.min(this.round, 0.1))
   }
 
   // ---------- setup ----------
@@ -293,6 +300,11 @@ export class Renderer {
     this.still = !busy && !this.camera.held && !this.iris
 
     if (this.game && this.game.status !== 'ready' && this.prompt > 0) this.prompt = Math.max(0, this.prompt - dt * 6)
+    if (this.round !== this.roundTo) {
+      const left = this.roundTo - this.round
+      this.round = this.calm || !this.game || Math.abs(left) < 0.002 ? this.roundTo : this.round + left * (1 - Math.exp(-dt * 14))
+      busy = true
+    }
     if (this.theme) {
       const t = clamp((now - this.theme.t0) / (this.calm ? 1 : 420), 0, 1)
       this.pal = blend(this.theme.from, this.theme.to, inOut(t))
@@ -332,7 +344,7 @@ export class Renderer {
       const w = g.w * cam.s
       const h = g.h * cam.s
       ctx.beginPath()
-      ctx.roundRect(lerp(at.x, cam.x, v), lerp(at.y, cam.y, v), lerp(at.w, w, v), lerp(at.h, h, v), lerp(at.r, cam.s * ROUND, v))
+      ctx.roundRect(lerp(at.x, cam.x, v), lerp(at.y, cam.y, v), lerp(at.w, w, v), lerp(at.h, h, v), lerp(at.r, cam.s * this.round, v))
       ctx.clip()
       veil = 1 - clamp((v - 0.25) / 0.5, 0, 1)
       if (veil > 0) {
@@ -395,7 +407,7 @@ export class Renderer {
     const slab = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && !loose(y * w + x)
 
     // 1. The slab: every untouched tile, drawn as one path so there are no seams.
-    const R = ROUND * s
+    const R = this.round * s
     const lap = 0.6
     ctx.beginPath()
     for (let y = y0; y <= y1; y++) {
@@ -436,8 +448,8 @@ export class Renderer {
         if (k < 0.02) continue
         const size = s * k
         const lift = clamp((1 - k) * 8, 0, 1)
-        // The gap has radius ROUND, so the tile inside it needs that radius minus the gap.
-        const round = Math.max(0, ROUND * lift - (1 - k) / 2) * s
+        // The gap has the full radius, so the tile inside it needs that radius minus the gap.
+        const round = Math.min(this.inner, Math.max(0, this.round * lift - (1 - k) / 2) + (this.inner - Math.max(0, this.round - INSET)) * lift) * s
         ctx.roundRect(ox + (x + 0.5) * s - size / 2, oy + (y + 0.5) * s - size / 2, size, size, lerp(round, size / 2, clamp((t - 0.3) / 0.45, 0, 1)))
       }
     ctx.fillStyle = css(pal.tile)
@@ -469,7 +481,7 @@ export class Renderer {
         const p = s * INSET * Math.max(1, this.press.x[i])
         ctx.fillStyle = css(mix(pal.onTile, pal.fg, clamp(this.flag.x[i], 0, 1)), 0.14 * v)
         ctx.beginPath()
-        ctx.roundRect(X(x) + p, Y(y) + p, X(x + 1) - X(x) - 2 * p, Y(y + 1) - Y(y) - 2 * p, s * (ROUND - INSET))
+        ctx.roundRect(X(x) + p, Y(y) + p, X(x + 1) - X(x) - 2 * p, Y(y + 1) - Y(y) - 2 * p, s * this.inner)
         ctx.fill()
       }
   }
@@ -497,7 +509,7 @@ export class Renderer {
         ctx.moveTo(cx + sx * o, cy + sy * o)
         ctx.lineTo(pts[0][0] + (pts[0][0] === cx ? sx * o : 0), pts[0][1] + (pts[0][1] === cy ? sy * o : 0))
         ctx.lineTo(pts[0][0], pts[0][1])
-        ctx.quadraticCurveTo(cx, cy, pts[1][0], pts[1][1])
+        ctx.arcTo(cx, cy, pts[1][0], pts[1][1], r)
         ctx.lineTo(pts[1][0] + (pts[1][0] === cx ? sx * o : 0), pts[1][1] + (pts[1][1] === cy ? sy * o : 0))
         ctx.closePath()
       }
@@ -528,7 +540,7 @@ export class Renderer {
         const p = s * INSET * raw + sink
         const side = (j: number) => p * (1 - j) - (j >= 1 && !sink ? 0.4 : 0)
         const l = side(joinL), r = side(joinR), u = side(joinU), d = side(joinD)
-        const R = s * (ROUND - INSET)
+        const R = s * this.inner
         const corner = (a: number, b: number) => R * Math.min(1, t * 3) * (1 - Math.max(a, b))
         const path = t >= 1 && !this.win ? settled : new Path2D()
         path.roundRect(X(x) + l, Y(y) + u, X(x + 1) - X(x) - l - r, Y(y + 1) - Y(y) - u - d,
@@ -670,7 +682,7 @@ export class Renderer {
           const size = s * (1 - 2 * INSET) * lerp(0.7, 1, k)
           ctx.fillStyle = css(pal.danger)
           ctx.beginPath()
-          ctx.roundRect(cx - size / 2, cy - size / 2, size, size, s * (ROUND - INSET))
+          ctx.roundRect(cx - size / 2, cy - size / 2, size, size, s * this.inner)
           ctx.fill()
         }
         ctx.save()
@@ -721,7 +733,7 @@ export class Renderer {
     const box = (i: number, grow: number) => {
       const size = s * grow
       ctx.beginPath()
-      ctx.roundRect(ox + ((i % g.w) + 0.5) * s - size / 2, oy + (Math.floor(i / g.w) + 0.5) * s - size / 2, size, size, s * ROUND)
+      ctx.roundRect(ox + ((i % g.w) + 0.5) * s - size / 2, oy + (Math.floor(i / g.w) + 0.5) * s - size / 2, size, size, s * this.round)
     }
     const around = data.sources.length && stage < 3 ? data.sources : [...data.wrong, ...data.safe, ...data.mines, ...data.sources]
     if (stage === 1) {
@@ -732,7 +744,7 @@ export class Renderer {
       const t = Math.max(0, Math.min(...ys) - 1), b = Math.min(g.h, Math.max(...ys) + 2)
       ctx.globalAlpha = show
       ctx.beginPath()
-      ctx.roundRect(ox + l * s, oy + t * s, (r - l) * s, (b - t) * s, s * ROUND)
+      ctx.roundRect(ox + l * s, oy + t * s, (r - l) * s, (b - t) * s, s * this.round)
       ctx.lineWidth = Math.max(5, s * 0.14)
       ctx.strokeStyle = css(pal.bg)
       ctx.stroke()

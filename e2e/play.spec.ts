@@ -241,3 +241,15 @@ test('grid lines are on at first, can be turned off, and stay off', async ({ pag
   await page.waitForFunction(() => (window as any).ks)
   expect(await lines()).toBe(false)
 })
+
+test('the corner style reaches the board, survives a reload, and the loop still sleeps', async ({ page }) => {
+  await start(page)
+  const round = () => page.evaluate(() => (window as any).ks.r.round)
+  expect(await round()).toBe(0.22)
+  await page.getByRole('button', { name: 'Look', exact: true }).last().click()
+  await page.getByRole('radio', { name: 'Slight' }).click()
+  await expect.poll(round).toBe(0.1)
+  await settle(page)
+  await page.reload()
+  await page.waitForFunction(() => (window as any).ks?.r.round === 0.1)
+})

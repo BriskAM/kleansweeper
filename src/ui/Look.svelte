@@ -7,13 +7,20 @@
   const tone = $derived(dark ? 'dark' : 'light')
   const weak = $derived(contrast(hex(settings.own.bg), hex(settings.own.fg)) < 4.5 || contrast(hex(settings.own.bg), hex(settings.own.tile)) < 1.8)
   const parts = [['bg', 'Background'], ['tile', 'Tiles'], ['fg', 'Numbers']] as const
+  const corners = [[0, 'Square'], [0.1, 'Slight'], [0.22, 'Round'], [0.36, 'Extra']] as const
+  // The swatches use the chosen corners too, so they show what the board will look like.
+  const shape = $derived.by(() => {
+    const r = 22 * settings.corners
+    const a = (sweep: number, x: number, y: number) => `a${r} ${r} 0 0 ${sweep} ${x * r} ${y * r}`
+    return `M${10 + r} 10H${54 - r}${a(1, 1, 1)}V${54 - r}${a(1, -1, 1)}H${32 + r}${a(1, -1, -1)}V${32 + r}${a(0, -1, -1)}H${10 + r}${a(1, -1, -1)}V${10 + r}${a(1, 1, -1)}z`
+  })
 </script>
 
 {#snippet chip()}
   <!-- A tiny board: tiles with a carved corner and one number. -->
   <svg class="chip" viewBox="0 0 64 64" aria-hidden="true">
     <rect class="b" width="64" height="64" rx="12" />
-    <path class="t" d="M14 10H50a4 4 0 0 1 4 4V50a4 4 0 0 1-4 4H36a4 4 0 0 1-4-4V36a4 4 0 0 0-4-4H14a4 4 0 0 1-4-4V14a4 4 0 0 1 4-4z" />
+    <path class="t" d={shape} />
     <text class="n" x="20" y="49" text-anchor="middle">2</text>
   </svg>
 {/snippet}
@@ -41,6 +48,13 @@
   </div>
   <p class="soft">{weak ? 'These colours are close together, so the board may be hard to read.' : 'Your colours stay the same in light and dark.'}</p>
 {/if}
+
+<h3>Corners</h3>
+<div class="seg" role="radiogroup" aria-label="Board corners" style:--n="4" style:--at={corners.findIndex(([v]) => v === settings.corners)}>
+  {#each corners as [v, name]}
+    <button role="radio" aria-checked={settings.corners === v} onclick={() => (settings.corners = v)}>{name}</button>
+  {/each}
+</div>
 
 {#each [['mine', 'Mine', MINES], ['flag', 'Flag', FLAGS]] as const as [kind, title, list]}
   <h3>{title}</h3>
