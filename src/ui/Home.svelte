@@ -108,7 +108,10 @@
   .wallet { display: flex; align-items: center; gap: 8px; height: var(--h); padding: 0 16px 0 12px; border: 0; background: var(--raise); border-radius: var(--r-m); font-size: 18px; }
 
   /* Everything but the chosen card fades. The card itself becomes the board. */
-  header, footer, .level:not(.on), .on > .head, .on > .fold { transition: opacity 200ms; }
+  header, footer, .level:not(.on), .on > .head { transition: opacity 240ms 150ms, transform 360ms 150ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .away header, .away footer, .away .level { transition: opacity 130ms, transform 200ms; }
+  .away .level > .head, .away .level > .fold, .away .level > .art { transition: opacity 110ms; }
+  .away header, .away footer, .away .level:not(.on) { transform: scale(0.97); }
   .away header, .away footer, .away .level:not(.on), .away .on > .head, .away .on > .fold, .away .on > .art { opacity: 0; }
   .lifted .face { visibility: hidden; }
 
@@ -122,12 +125,12 @@
   .on .name { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; margin-left: -0.05em; }
   .side { display: flex; align-items: center; gap: 6px; color: var(--soft); }
   .on .side { visibility: hidden; }
-  .fold { position: relative; display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--ease), opacity 200ms; }
+  .fold { position: relative; display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--ease), opacity 240ms 150ms; }
   .on .fold { grid-template-rows: 1fr; }
   .inner { overflow: hidden; min-height: 0; padding: 0 var(--pad); visibility: hidden; transition: visibility 0s 300ms; }
   .on .inner { visibility: visible; transition: none; }
   .inner p { margin: 0 0 var(--pad); line-height: 1.45; }
-  .art { position: absolute; top: 14px; right: 14px; width: 104px; height: 104px; opacity: 0; transform: rotate(-60deg) scale(0.4); transition: transform var(--spring), opacity 200ms; pointer-events: none; }
+  .art { position: absolute; top: 14px; right: 14px; width: 104px; height: 104px; opacity: 0; transform: rotate(-60deg) scale(0.4); transition: transform var(--spring), opacity 240ms 150ms; pointer-events: none; }
   .on .art { opacity: 0.22; transform: none; }
   .go { display: flex; gap: 8px; padding-bottom: var(--pad); }
   .go button { height: var(--h); border: 0; border-radius: var(--r-m); font-weight: 700; padding: 0 16px; transition: transform var(--spring); }

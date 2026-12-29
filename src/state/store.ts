@@ -1,5 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { Config, Snapshot } from '../core/game'
+import type { View } from '../render/camera'
 import type { Appearance } from '../render/themes'
 import { STARTING_HINTS } from './economy'
 import { LEVELS, type LevelId } from './levels'
@@ -37,6 +38,8 @@ export interface SavedGame {
   replay: boolean
   /** The first dig. A replay starts from it again. */
   first: number
+  /** Where the player was looking. Older saves do not have it. */
+  view?: View
 }
 
 export interface Record_ {

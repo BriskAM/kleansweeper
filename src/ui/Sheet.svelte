@@ -28,7 +28,7 @@
   <button class="scrim" tabindex="-1" aria-label="Close" onclick={close} transition:fade={{ duration: calm ? 0 : 220 }}></button>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div class="sheet" role="dialog" aria-modal="true" aria-label={title} tabindex="-1" bind:this={dialog} onkeydown={trap}
-    transition:fly={{ x: wide && !calm ? 460 : 0, y: wide || calm ? 0 : 460, duration: calm ? 0 : 400, easing: cubicOut, opacity: 1 }}>
+    transition:fly={{ x: wide && !calm ? '110%' : 0, y: wide || calm ? 0 : '100%', duration: calm ? 0 : 340, easing: cubicOut, opacity: 1 }}>
     <header><h2>{title}</h2><button class="tool" onclick={close} aria-label="Close"><Icon name="close" size={22} /></button></header>
     <div class="body">{@render children()}</div>
   </div>

@@ -42,7 +42,8 @@ export class Renderer {
   private last = 0
   private pal: Palette
   private theme: { from: Palette; to: Palette; t0: number } | null = null
-  private iris: { at: Frame; v: number; from: number; to: number; t0: number; ms: number; done: () => void } | null = null
+  /** `v` runs from 0 (the card) to 1 (the board) on a spring. `at` drifts to `goal` if the card changes midway. */
+  private iris: { at: Frame; goal: Frame; v: number; speed: number; to: number; near: number; done: () => void } | null = null
 
   private openAt = new Float64Array(0)
   private mineAt = new Float64Array(0)
@@ -140,18 +141,27 @@ export class Renderer {
     this.wake()
   }
 
-  /** Grow the board out of a menu card, or shrink it back into one. Can be reversed midway. */
-  setIris(at: Frame, open: boolean): Promise<void> {
-    const v = this.iris?.v ?? (open ? 0 : 1)
-    this.iris?.done()
+  /**
+   * Grow the board out of a menu card, or shrink it back into one. It can be reversed midway
+   * and keeps its speed. The promise resolves once it is within `near` of the end.
+   */
+  setIris(goal: Frame, open: boolean, near = 0.002): Promise<void> {
+    const old = this.iris
+    old?.done()
     return new Promise((done) => {
-      this.iris = { at, v, from: v, to: open ? 1 : 0, t0: performance.now(), ms: this.calm ? 1 : open ? 720 : 520, done }
+      this.iris = { at: old?.at ?? goal, goal, v: old?.v ?? (open ? 0 : 1), speed: old?.speed ?? 0, to: open ? 1 : 0, near, done }
       this.wake()
     })
   }
 
+  /** True while the board is still far from its place, so a tap could hit the wrong cell. */
+  get unfolding() {
+    return this.iris !== null && this.iris.v < 0.93
+  }
+
   clear() {
     this.game = null
+    this.iris = null
     this.wake()
   }
 
@@ -314,11 +324,22 @@ export class Renderer {
     }
     const iris = this.iris
     if (iris) {
-      const t = clamp((now - iris.t0) / iris.ms, 0, 1)
-      iris.v = lerp(iris.from, iris.to, inOut(t))
-      if (t >= 1 && iris.to === 1) this.iris = null
-      if (t >= 1) iris.done()
-      busy ||= t < 1
+      // A critically damped spring, solved exactly: quick to answer, soft to land, no overshoot.
+      const w = iris.to ? 15 : 18
+      const off = iris.v - iris.to
+      const push = iris.speed + w * off
+      const fall = Math.exp(-w * dt)
+      const end = this.calm || (Math.abs(off) < 0.002 && Math.abs(iris.speed) < 0.05)
+      iris.v = end ? iris.to : iris.to + (off + push * dt) * fall
+      iris.speed = end ? 0 : (iris.speed - w * push * dt) * fall
+      const pull = end ? 1 : 1 - Math.exp(-dt * 18)
+      const { at, goal } = iris
+      const go = (k: keyof Frame) => lerp(at[k], goal[k], pull)
+      iris.at = { x: go('x'), y: go('y'), w: go('w'), h: go('h'), r: go('r') }
+      if (end && iris.to === 1) this.iris = null
+      if (end || Math.abs(iris.v - iris.to) <= iris.near) iris.done()
+      // The open board needs one more frame, to settle on whole pixels.
+      busy ||= !end || iris.to === 1
     }
     this.draw(now)
     busy ||= now < this.busyUntil || this.later.length > 0 || springs.some((s) => s.moving) ||
@@ -338,15 +359,24 @@ export class Renderer {
     if (!g) return
 
     ctx.save()
+    const { x, y, s } = cam
     let veil = 0
     if (this.iris) {
       const { at, v } = this.iris
-      const w = g.w * cam.s
-      const h = g.h * cam.s
+      // The part of the board that is on screen. A zoomed board reaches far outside,
+      // and moving those edges would look like nothing happens. The margin hides the corners.
+      const l = Math.max(x, -40), t = Math.max(y, -40)
+      const w = Math.min(x + g.w * s, cam.vw + 40) - l, h = Math.min(y + g.h * s, cam.vh + 40) - t
+      const fx = lerp(at.x, l, v), fy = lerp(at.y, t, v), fw = lerp(at.w, w, v), fh = lerp(at.h, h, v)
       ctx.beginPath()
-      ctx.roundRect(lerp(at.x, cam.x, v), lerp(at.y, cam.y, v), lerp(at.w, w, v), lerp(at.h, h, v), lerp(at.r, cam.s * this.round, v))
+      ctx.roundRect(fx, fy, fw, fh, lerp(at.r, s * this.round, v))
       ctx.clip()
-      veil = 1 - clamp((v - 0.25) / 0.5, 0, 1)
+      // The board itself grows and shrinks with its frame.
+      const k = Math.max(fw / w, fh / h)
+      cam.s = s * k
+      cam.x = fx + fw / 2 + (x - l - w / 2) * k
+      cam.y = fy + fh / 2 + (y - t - h / 2) * k
+      veil = 1 - clamp((v - 0.15) / 0.55, 0, 1)
       if (veil > 0) {
         ctx.fillStyle = css(pal.tile)
         ctx.fillRect(0, 0, cam.vw, cam.vh)
@@ -355,7 +385,7 @@ export class Renderer {
     if (veil < 1) {
       if (veil > 0) {
         ctx.fillStyle = css(pal.bg)
-        ctx.fillRect(cam.x, cam.y, g.w * cam.s, g.h * cam.s)
+        ctx.fillRect(0, 0, cam.vw, cam.vh)
       }
       this.board(now, g)
       if (veil > 0) {
@@ -366,6 +396,9 @@ export class Renderer {
         ctx.globalAlpha = 1
       }
     }
+    cam.x = x
+    cam.y = y
+    cam.s = s
     ctx.restore()
   }
 
@@ -579,7 +612,8 @@ export class Renderer {
     const thick = Math.max(1, Math.round(s * 0.028 * dpr)) / dpr
     const back = Math.floor((thick * dpr) / 2) / dpr
     const cut = s * 0.2
-    const strength = 0.24
+    // Fade out before the lines get too dense, instead of vanishing during a zoom.
+    const strength = 0.24 * clamp((s - 14) / 6, 0, 1)
     // Settled lines share one path. Only lines that are fading in are drawn alone.
     const settled = new Path2D()
     ctx.fillStyle = css(pal.fg)

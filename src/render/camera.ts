@@ -2,6 +2,8 @@ import { clamp, inOut, lerp } from './motion'
 
 export interface Insets { top: number; right: number; bottom: number; left: number }
 
+export interface View { x: number; y: number; s: number }
+
 export const MAX_CELL = 96
 
 /** Board position on screen: `x`, `y` is its corner and `s` is the size of one cell. */
@@ -50,6 +52,17 @@ export class Camera {
     const r = this.rest(0, 0, this.s)
     this.x = r.x
     this.y = r.y
+  }
+
+  /** What the player is looking at, in cells, so it can be found again on any screen size. */
+  view(): View {
+    const a = this.area
+    return { x: (a.x + a.w / 2 - this.x) / this.s, y: (a.y + a.h / 2 - this.y) / this.s, s: this.s }
+  }
+
+  show(v: View) {
+    const a = this.area
+    this.glide(0, 0, clamp(v.s, this.fitSize(), MAX_CELL), v, { x: a.x + a.w / 2, y: a.y + a.h / 2 })
   }
 
   stop() {

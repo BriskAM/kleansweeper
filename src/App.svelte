@@ -4,6 +4,7 @@
   import { cubicOut } from 'svelte/easing'
   import { FLAG, Game, HIDDEN, OPEN, type Change } from './core/game'
   import { findHint, type Hint } from './core/hint'
+  import type { View } from './render/camera'
   import { attachInput } from './render/input'
   import { Renderer, type Frame } from './render/renderer'
   import { css, THEMES, type Palette } from './render/themes'
@@ -131,7 +132,6 @@
     const b = card!.getBoundingClientRect()
     return { x: b.x, y: b.y, w: b.width, h: b.height, r: parseFloat(getComputedStyle(card!).borderTopLeftRadius) }
   }
-  const wait = (ms: number) => new Promise((ok) => setTimeout(ok, calm ? 0 : ms))
 
   function begin(g: Game, m: typeof meta, time: number) {
     game = g
@@ -151,29 +151,29 @@
     sync()
   }
 
-  async function enter(g: Game, m: typeof meta, time = 0) {
+  async function enter(g: Game, m: typeof meta, time = 0, view?: View) {
     // A tap while the last board is still closing waits for it instead of being lost.
     await closing
     if (screen === 'game') return
     warmUp()
-    const me = ++visit
+    visit++
     history.pushState({ view: 'game' }, '')
     screen = 'game'
-    await wait(170)
-    if (me !== visit) return
     const at = cardFrame()
     begin(g, m, time)
+    // Resume where the player left off, so the card opens straight into that place.
+    if (g.status === 'playing') {
+      const first = { x: (m.first % g.w) + 0.5, y: Math.floor(m.first / g.w) + 0.5, s: r.camera.playSize() }
+      if (view) r.camera.show(view)
+      else if (m.first >= 0) r.camera.show(first)
+    }
     lifted = true
-    const resumed = g.status === 'playing'
-    const opened = r.setIris(at, true)
-    if (!resumed) return
-    await opened
-    if (me === visit) zoomToPlay(m.first)
+    r.setIris(at, true)
   }
 
   function play(fresh: boolean) {
     const s = sessions[level.id]
-    if (s && !fresh) enter(Game.restore(s.board), { level: s.level, mode: s.mode, hints: s.hints, replay: s.replay, first: s.first }, s.seconds)
+    if (s && !fresh) enter(Game.restore(s.board), { level: s.level, mode: s.mode, hints: s.hints, replay: s.replay, first: s.first }, s.seconds, s.view)
     else enter(new Game(level), { level: level.id, mode: settings.mode, hints: 0, replay: false, first: -1 })
   }
 
@@ -192,11 +192,11 @@
     const c = r.camera
     const at = { x: c.x + (old.w * c.s) / 2 - 34, y: c.y + (old.h * c.s) / 2 - 34, w: 68, h: 68, r: 20 }
     ended = false
-    await r.setIris(at, false)
+    await r.setIris(at, false, 0.04)
     if (me !== visit) return
     begin(fresh, replay ? { ...meta, hints: 0, replay: true } : { level: level.id, mode: settings.mode, hints: 0, replay: false, first: -1 }, 0)
     const { first } = meta
-    await r.setIris(at, true)
+    await r.setIris(at, true, 0.05)
     if (!replay || me !== visit || game !== fresh) return
     // A board is only proven fair from its first dig, so a replay starts from the same cell.
     fresh.setMines(old.mineMap!)
@@ -254,7 +254,7 @@
   function keep() {
     if (!game) return
     if (game.status === 'playing') {
-      const s = { board: game.snapshot(), ...meta, seconds }
+      const s = { board: game.snapshot(), ...meta, seconds, view: r.camera.view() }
       sessions = { ...sessions, [meta.level]: s }
       saveGame(s)
     }
@@ -535,7 +535,7 @@
     loadWallet().then((v) => (wallet = v))
 
     const detach = attachInput(canvas, r, {
-      active: () => screen === 'game' && !leaving && !making && game !== null,
+      active: () => screen === 'game' && !leaving && !making && game !== null && !r.unfolding,
       tap: (i) => act(i, tool),
       alt: (i) => act(i, other()),
       sinks: (i) => {
