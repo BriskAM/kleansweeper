@@ -318,7 +318,8 @@ export class Renderer {
   }
 
   private tick = (now: number) => {
-    const dt = this.last ? Math.min((now - this.last) / 1000, 0.034) : 1 / 60
+    const passed = this.last ? (now - this.last) / 1000 : 1 / 60
+    const dt = Math.min(passed, 0.034)
     this.last = now
     if (this.later.length) {
       const due = this.later.filter((l) => l.at <= now)
@@ -349,11 +350,13 @@ export class Renderer {
       const w = iris.to ? 12.5 : 15
       const off = iris.v - iris.to
       const push = iris.speed + w * off
-      const fall = Math.exp(-w * dt)
+      // Exact for any step, so on a slow phone it still ends on time.
+      const step = Math.min(passed, 0.2)
+      const fall = Math.exp(-w * step)
       const end = this.calm || (Math.abs(off) < 0.002 && Math.abs(iris.speed) < 0.05)
-      iris.v = end ? iris.to : iris.to + (off + push * dt) * fall
-      iris.speed = end ? 0 : (iris.speed - w * push * dt) * fall
-      const pull = end ? 1 : 1 - Math.exp(-dt * 18)
+      iris.v = end ? iris.to : iris.to + (off + push * step) * fall
+      iris.speed = end ? 0 : (iris.speed - w * push * step) * fall
+      const pull = end ? 1 : 1 - Math.exp(-step * 18)
       const { at, goal } = iris
       const go = (k: keyof Frame) => lerp(at[k], goal[k], pull)
       iris.at = { x: go('x'), y: go('y'), w: go('w'), h: go('h'), r: go('r') }

@@ -613,7 +613,7 @@
     loadWallet().then((v) => (wallet = v))
 
     const detach = attachInput(canvas, r, {
-      active: () => screen === 'game' && !leaving && !making && game !== null && !r.unfolding,
+      active: () => screen === 'game' && !leaving && !making && game !== null && !(r.unfolding && game.status === 'playing'),
       tap: (i) => act(i, tool),
       alt: (i) => act(i, other()),
       sinks: (i) => {

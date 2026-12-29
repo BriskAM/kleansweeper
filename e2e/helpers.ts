@@ -19,7 +19,8 @@ export const look = (p: Page) =>
 export const settle = (p: Page) => p.waitForFunction(() => {
   const w = window as any
   const f = w.ks.r.frames
-  const same = w.lastFrames === f
+  // `raf` is 0 when no frame is planned. A slow machine can take longer than one check per frame.
+  const same = w.lastFrames === f && w.ks.r.raf === 0
   w.lastFrames = f
   return same
 }, null, { polling: 120 })
