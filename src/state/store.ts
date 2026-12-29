@@ -1,11 +1,20 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { Config, Snapshot } from '../core/game'
-import type { LevelId } from './levels'
+import type { Appearance } from '../render/themes'
+import { STARTING_HINTS } from './economy'
+import { LEVELS, type LevelId } from './levels'
 
 export type Mode = 'fair' | 'classic'
 
 export interface Settings {
   theme: string
+  appearance: Appearance
+  /** Your own colours, used when the theme is 'own'. */
+  own: { bg: string; tile: string; fg: string }
+  mine: string
+  flag: string
+  colourNumbers: boolean
+  freeHints: boolean
   level: LevelId
   mode: Mode
   custom: Config
@@ -40,7 +49,8 @@ export const emptyRecord = (): Record_ => ({ played: 0, won: 0, streak: 0, bestS
 export type Records = Record<string, Record_>
 
 const DEFAULTS: Settings = {
-  theme: 'ember', level: 'easy', mode: 'fair', custom: { w: 12, h: 20, mines: 40 },
+  theme: 'pool', appearance: 'auto', own: { bg: '#1c2433', tile: '#7be0c3', fg: '#f4f7fb' }, mine: 'naval', flag: 'pennant',
+  colourNumbers: false, freeHints: false, level: 'easy', mode: 'fair', custom: { w: 12, h: 20, mines: 40 },
   autoFlag: true, dimDone: true, haptics: true, calm: false,
 }
 const KEY = 'kleansweeper.settings'
@@ -62,7 +72,7 @@ export function saveSettings(s: Settings) {
 }
 
 interface Schema extends DBSchema {
-  kv: { key: string; value: SavedGame | Records }
+  kv: { key: string; value: SavedGame | Records | number }
 }
 let db: Promise<IDBPDatabase<Schema>> | null = null
 const open = () => (db ??= openDB<Schema>('kleansweeper', 1, { upgrade: (d) => void d.createObjectStore('kv') }))
@@ -76,17 +86,34 @@ async function quietly<T>(run: (d: IDBPDatabase<Schema>) => Promise<T>): Promise
   }
 }
 
-export const loadGame = () => quietly((d) => d.get('kv', 'game') as Promise<SavedGame | undefined>)
-export const saveGame = (g: SavedGame) => quietly((d) => d.put('kv', g, 'game'))
-export const dropGame = () => quietly((d) => d.delete('kv', 'game'))
+const SLOTS: LevelId[] = [...LEVELS.map((l) => l.id), 'shared']
+/** One paused game per level, plus one that came from a link. */
+export type Sessions = Partial<Record<LevelId, SavedGame>>
+export async function loadSessions(): Promise<Sessions> {
+  const out: Sessions = {}
+  await quietly((d) => Promise.all(SLOTS.map(async (id) => {
+    const g = (await d.get('kv', `game:${id}`)) as SavedGame | undefined
+    if (g?.board) out[id] = g
+  })))
+  return out
+}
+export const saveGame = (g: SavedGame) => quietly((d) => d.put('kv', g, `game:${g.level}`))
+export const dropGame = (level: LevelId) => quietly((d) => d.delete('kv', `game:${level}`))
+export const replaceGames = (all: Sessions) =>
+  Promise.all(SLOTS.map((id) => (all[id] ? saveGame(all[id]) : dropGame(id))))
+export const loadWallet = async () => ((await quietly((d) => d.get('kv', 'wallet'))) as number | undefined) ?? STARTING_HINTS
+export const saveWallet = (tenths: number) => quietly((d) => d.put('kv', tenths, 'wallet'))
 export const loadRecords = async () => ((await quietly((d) => d.get('kv', 'records'))) as Records | undefined) ?? {}
 export const saveRecords = (r: Records) => quietly((d) => d.put('kv', r, 'records'))
 
-export function exportProgress(settings: Settings, records: Records) {
-  const file = new Blob([JSON.stringify({ app: 'kleansweeper', version: 1, settings, records }, null, 2)], { type: 'application/json' })
+export function exportProgress(settings: Settings, records: Records, wallet: number, sessions: Sessions) {
+  const games = Object.values(sessions).filter((s) => s).map((s) => ({
+    ...s, board: { ...s.board, mineMap: [...(s.board.mineMap ?? [])], state: [...s.board.state] },
+  }))
+  const file = new Blob([JSON.stringify({ app: 'kleansweeper', version: 1, settings, records, wallet, games })], { type: 'application/json' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(file)
-  a.download = 'kleansweeper-progress.json'
+  a.download = 'kleansweeper-save.json'
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
@@ -94,7 +121,23 @@ export function exportProgress(settings: Settings, records: Records) {
 const count = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0
 
 /** Reads an exported file. Throws when it is not one of ours, so bad data never replaces good data. */
-export function parseProgress(text: string): Records {
+/** Checks one paused game from a file and rebuilds it. */
+function parseGame(s: SavedGame): SavedGame {
+  const { w, h, mines } = s.board
+  const mineMap = Uint8Array.from(s.board.mineMap ?? [])
+  const state = Uint8Array.from(s.board.state)
+  const ok = SLOTS.includes(s.level) && [w, h, mines, s.seconds, s.hints, s.first].every(count) && w <= 60 && h <= 60 &&
+    mineMap.length === w * h && state.length === w * h && s.first < w * h &&
+    mineMap.every((m) => m <= 1) && state.every((v) => v <= 2) &&
+    mineMap.reduce((a, b) => a + b, 0) === mines && !state.some((v, i) => v === 1 && mineMap[i])
+  if (!ok) throw new Error('Damaged paused game')
+  return {
+    board: { w, h, mines, mineMap, state, status: 'playing', exploded: null },
+    level: s.level, mode: s.mode === 'classic' ? 'classic' : 'fair', seconds: s.seconds, hints: s.hints, replay: !!s.replay, first: s.first,
+  }
+}
+
+export function parseProgress(text: string): { records: Records; wallet: number; sessions: Sessions } {
   const data = JSON.parse(text)
   if (data?.app !== 'kleansweeper' || typeof data.records !== 'object' || !data.records) throw new Error('Not a progress file')
   const out: Records = {}
@@ -103,5 +146,8 @@ export function parseProgress(text: string): Records {
       throw new Error('Damaged progress file')
     out[key] = { played: r.played, won: r.won, streak: r.streak, bestStreak: r.bestStreak, best: r.best, total: r.total }
   }
-  return out
+  if (!Number.isInteger(data.wallet) || data.wallet < 0) throw new Error('Damaged progress file')
+  const sessions: Sessions = {}
+  for (const g of (data.games ?? []) as SavedGame[]) sessions[g.level] = parseGame(g)
+  return { records: out, wallet: data.wallet, sessions }
 }

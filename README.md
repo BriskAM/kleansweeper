@@ -12,8 +12,11 @@ A calm, smooth Minesweeper for phones and browsers. Free, open source, no ads, n
 - **Harder means more thinking.** The game makes several fair boards and keeps the one that suits the level: gentle for Easy, the most demanding for Hard and Extreme.
 - **Hints that teach.** A hint first shows you where to look, then why, and only then the answer.
 - **Made for thumbs.** Tap to dig, hold to flag, tap a number to finish its neighbours, drag and pinch to move around.
-- **Your progress stays with you.** Games resume where you left them. Stats are kept on your device and can be exported.
-- Ten themes, custom boards, full keyboard play and a reduced motion setting.
+- **Your progress stays with you.** Games resume where you left them. Everything is kept on your device and fits in one export file.
+- **Share a board.** A link holds the whole board, so a friend can race you on the same one.
+- **Earn your hints.** Wins pay hints, and harder levels pay more. Pause an Extreme game, win a Medium, and spend what you earned. Unlimited hints is one switch away.
+- **Make it yours.** Ten soft themes, each with a light and a dark version, your own colours, and a choice of mine and flag shapes. The browser tab icon follows your choice.
+- **Any screen.** Phone, tablet and PC layouts, with touch, mouse wheel and full keyboard play.
 
 ## Install as an app
 
@@ -40,6 +43,8 @@ The first browser test run needs `npx playwright install chromium webkit`.
 | `src/state` | Levels, saved progress and the generator worker |
 | `src/ui` | Small interface parts |
 
+Planned features and the hint economy are in [docs/IDEAS.md](docs/IDEAS.md).
+
 ## Licence
 
-[GPL-3.0-or-later](LICENSE). The Outfit font is under the SIL Open Font License.
+[GPL-3.0-or-later](LICENSE). The Bricolage Grotesque font is under the SIL Open Font License.

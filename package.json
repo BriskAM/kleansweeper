@@ -27,7 +27,7 @@
     "workbox-window": "^7.4.1"
   },
   "dependencies": {
-    "@fontsource-variable/outfit": "^6.0.0",
+    "@fontsource-variable/bricolage-grotesque": "^6.0.2",
     "idb": "^8.0.4"
   }
 }

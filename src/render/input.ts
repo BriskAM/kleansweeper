@@ -131,11 +131,20 @@ export function attachInput(canvas: HTMLCanvasElement, r: Renderer, on: InputHan
   }
 
   const leave = () => r.point(null)
+  // A wheel with notches zooms, like a map. A trackpad pans, and pinching it zooms.
+  let notched = false
+  let lastWheel = 0
   const wheel = (e: WheelEvent) => {
     e.preventDefault()
     if (!on.active()) return
     const unit = e.deltaMode === 1 ? 32 : 1
+    if (e.timeStamp - lastWheel > 250) {
+      const raw = Math.abs((e as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY ?? 0)
+      notched = !e.deltaX && (e.deltaMode === 1 || (raw >= 120 && raw % 120 === 0))
+    }
+    lastWheel = e.timeStamp
     if (e.ctrlKey || e.metaKey) cam.smoothZoom(e.clientX, e.clientY, Math.exp(-e.deltaY * unit * 0.008))
+    else if (notched && !e.shiftKey) cam.smoothZoom(e.clientX, e.clientY, e.deltaY > 0 ? 1 / 1.18 : 1.18)
     else if (e.shiftKey && !e.deltaX) cam.scroll(e.deltaY * unit, 0)
     else cam.scroll(e.deltaX * unit, e.deltaY * unit)
     r.wake()

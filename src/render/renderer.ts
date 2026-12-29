@@ -2,24 +2,34 @@ import { FLAG, HIDDEN, OPEN, type Change, type Game } from '../core/game'
 import type { Hint } from '../core/hint'
 import { Camera } from './camera'
 import { clamp, inCubic, inOut, lerp, outBack, outCubic, Springs } from './motion'
-import { blend, css, mix, palette, type Palette, type Theme } from './themes'
+import { FLAGS, MINES, pick } from './marks'
+import { blend, css, mix, numberColors, palette, type Colours, type Palette } from './themes'
 
 const TAU = Math.PI * 2
+const DIGITS = '012345678'
 const OPEN_MS = 340
 const RIPPLE_MS = 26
 /** Corner radius and flag inset, as a share of one cell. */
-const ROUND = 0.16
+const ROUND = 0.2
 const INSET = 0.07
 
-export interface Circle { x: number; y: number; r: number }
+const FONT = '"Bricolage Grotesque Variable", system-ui, sans-serif'
+
+/** A rounded rectangle on screen that the board can grow out of. */
+export interface Frame { x: number; y: number; w: number; h: number; r: number }
 
 export class Renderer {
   readonly camera = new Camera(1, 1)
   game: Game | null = null
   calm = false
   dimDone = true
+  colourNumbers = false
+  private marks = { mine: new Path2D(MINES[0].path), flag: new Path2D(FLAGS[0].path) }
   cursor: number | null = null
+  /** Called on every frame of a theme change, so the page fades in step with the board. */
   onPalette: (p: Palette) => void = () => {}
+  /** Called once with the final colours. */
+  onTheme: (p: Palette) => void = () => {}
   /** Frames drawn so far. Tests use it to check that the loop goes to sleep. */
   frames = 0
 
@@ -29,7 +39,7 @@ export class Renderer {
   private last = 0
   private pal: Palette
   private theme: { from: Palette; to: Palette; t0: number } | null = null
-  private iris: { at: Circle; v: number; from: number; to: number; t0: number; ms: number; done: () => void } | null = null
+  private iris: { at: Frame; v: number; from: number; to: number; t0: number; ms: number; done: () => void } | null = null
 
   private openAt = new Float64Array(0)
   private mineAt = new Float64Array(0)
@@ -47,7 +57,7 @@ export class Renderer {
   private hint: { data: Hint; stage: number; at: number } | null = null
   private prompt = 0
 
-  constructor(private readonly canvas: HTMLCanvasElement, theme: Theme) {
+  constructor(private readonly canvas: HTMLCanvasElement, theme: Colours) {
     this.ctx = canvas.getContext('2d', { alpha: false })!
     this.pal = palette(theme)
   }
@@ -96,13 +106,25 @@ export class Renderer {
     this.wake()
   }
 
-  setTheme(t: Theme) {
-    this.theme = { from: this.pal, to: palette(t), t0: performance.now() }
+  /** Send the current colours to the page right away. */
+  announce() {
+    this.onPalette(this.pal)
+    this.onTheme(this.pal)
+  }
+
+  setMarks(mine: string, flag: string) {
+    this.marks = { mine: new Path2D(pick(MINES, mine).path), flag: new Path2D(pick(FLAGS, flag).path) }
     this.wake()
   }
 
-  /** Grow the board out of a circle, or shrink it back into one. Can be reversed midway. */
-  setIris(at: Circle, open: boolean): Promise<void> {
+  setTheme(t: Colours) {
+    this.theme = { from: this.pal, to: palette(t), t0: performance.now() }
+    this.onTheme(this.theme.to)
+    this.wake()
+  }
+
+  /** Grow the board out of a menu card, or shrink it back into one. Can be reversed midway. */
+  setIris(at: Frame, open: boolean): Promise<void> {
     const v = this.iris?.v ?? (open ? 0 : 1)
     this.iris?.done()
     return new Promise((done) => {
@@ -298,10 +320,8 @@ export class Renderer {
       const { at, v } = this.iris
       const w = g.w * cam.s
       const h = g.h * cam.s
-      const cx = lerp(at.x, cam.x + w / 2, v)
-      const cy = lerp(at.y, cam.y + h / 2, v)
       ctx.beginPath()
-      ctx.arc(cx, cy, lerp(at.r, Math.hypot(w, h) / 2 + 2, v), 0, TAU)
+      ctx.roundRect(lerp(at.x, cam.x, v), lerp(at.y, cam.y, v), lerp(at.w, w, v), lerp(at.h, h, v), lerp(at.r, cam.s * ROUND, v))
       ctx.clip()
       veil = 1 - clamp((v - 0.25) / 0.5, 0, 1)
       if (veil > 0) {
@@ -497,7 +517,7 @@ export class Renderer {
       ctx.rotate((1 - t) * -0.7)
       ctx.globalAlpha = clamp(t * 1.6, 0, 1)
       ctx.fillStyle = css(mix(pal.fg, pal.onTile, won))
-      flagShape(ctx)
+      this.mark(this.marks.flag, 30)
       ctx.restore()
     }
   }
@@ -519,13 +539,18 @@ export class Renderer {
           ctx.fillRect(ox + x * s - r, oy + y * s - r, r * 2, r * 2)
         }
     }
-    const font = (k: number) => `600 ${(s * 0.52 * k).toFixed(2)}px "Outfit Variable", system-ui, sans-serif`
+    // One font size for every number, scaled by the canvas. A new font size for each
+    // cell and frame would make the browser set up the font again every time.
+    const unit = 64
+    const base = (s * 0.54) / unit
+    ctx.save()
+    ctx.font = `650 ${unit}px ${FONT}`
+    const m = ctx.getTransform()
     ctx.textAlign = 'center'
     ctx.textBaseline = 'alphabetic'
-    const plain = font(1)
-    ctx.font = plain
-    const fg = css(pal.fg)
-    ctx.fillStyle = fg
+    const colours = this.colourNumbers ? numberColors(pal.dark) : null
+    const inks = Array.from({ length: 8 }, (_, k) => colours?.[k] ?? pal.fg)
+    const inkCss = inks.map((c) => css(c))
     for (let y = y0; y <= y1; y++)
       for (let x = x0; x <= x1; x++) {
         const i = y * w + x
@@ -537,13 +562,11 @@ export class Renderer {
         const hop = Math.sin(Math.PI * won)
         const k = (e < 1 ? lerp(0.35, 1, outBack(e)) : 1) * (1 + 0.32 * hop)
         ctx.globalAlpha = clamp(e * 1.5, 0, 1) * (this.dimDone ? lerp(1, 0.36, clamp(this.dim.x[i], 0, 1) * (1 - hop)) : 1)
-        const still = k === 1
-        if (!still) ctx.font = font(k)
-        if (hop > 0) ctx.fillStyle = css(mix(pal.fg, pal.tile, hop))
-        ctx.fillText(String(n), ox + (x + 0.5) * s, oy + (y + 0.5) * s + s * 0.182 * k)
-        if (hop > 0) ctx.fillStyle = fg
-        if (!still) ctx.font = plain
+        ctx.fillStyle = hop > 0 ? css(mix(inks[n - 1], pal.tile, hop)) : inkCss[n - 1]
+        ctx.setTransform(m.a * base * k, 0, 0, m.d * base * k, m.e + m.a * (ox + (x + 0.5) * s), m.f + m.d * (oy + (y + 0.5) * s))
+        ctx.fillText(DIGITS[n], 0, unit * 0.348)
       }
+    ctx.restore()
     ctx.globalAlpha = 1
   }
 
@@ -589,19 +612,29 @@ export class Renderer {
           ctx.moveTo(-0.17, -0.17); ctx.lineTo(0.17, 0.17)
           ctx.moveTo(0.17, -0.17); ctx.lineTo(-0.17, 0.17)
           ctx.stroke()
-        } else mineShape(ctx, css(flagged ? pal.fg : i === origin ? [255, 255, 255] : pal.onTile))
+        } else {
+          ctx.fillStyle = css(flagged ? pal.fg : i === origin ? (pal.dark ? pal.bg : [255, 255, 255]) : pal.onTile)
+          this.mark(this.marks.mine, 27)
+        }
         ctx.restore()
       }
+  }
+
+  /** Fills a 24 by 24 shape centred on the origin. `size` is how many of its units fit in one cell. */
+  private mark(path: Path2D, size: number) {
+    this.ctx.scale(1 / size, 1 / size)
+    this.ctx.translate(-12, -12)
+    this.ctx.fill(path)
   }
 
   private tapPrompt(g: Game, ox: number, oy: number) {
     const { ctx, pal, camera: { s } } = this
     ctx.globalAlpha = this.prompt * (this.iris ? clamp((this.iris.v - 0.8) * 5, 0, 1) : 1)
     ctx.fillStyle = css(pal.onTile)
-    ctx.font = '600 17px "Outfit Variable", system-ui, sans-serif'
+    ctx.font = `650 20px ${FONT}`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText('Tap anywhere to begin', ox + (g.w * s) / 2, oy + (g.h * s) / 2)
+    ctx.fillText('Dig anywhere', ox + (g.w * s) / 2, oy + (g.h * s) / 2)
     ctx.globalAlpha = 1
   }
 
@@ -670,33 +703,4 @@ export class Renderer {
     }
     ctx.globalAlpha = 1
   }
-}
-
-function flagShape(ctx: CanvasRenderingContext2D) {
-  ctx.beginPath()
-  ctx.roundRect(-0.2, -0.25, 0.075, 0.51, 0.037)
-  ctx.moveTo(-0.14, -0.23)
-  ctx.lineTo(0.19, -0.11)
-  ctx.quadraticCurveTo(0.245, -0.08, 0.19, -0.05)
-  ctx.lineTo(-0.14, 0.07)
-  ctx.closePath()
-  ctx.fill()
-}
-
-function mineShape(ctx: CanvasRenderingContext2D, color: string) {
-  ctx.strokeStyle = color
-  ctx.lineWidth = 0.13
-  ctx.lineCap = 'round'
-  ctx.beginPath()
-  for (let k = 0; k < 3; k++) {
-    const a = (k * Math.PI) / 3 + Math.PI / 6
-    ctx.moveTo(Math.cos(a) * -0.27, Math.sin(a) * -0.27)
-    ctx.lineTo(Math.cos(a) * 0.27, Math.sin(a) * 0.27)
-  }
-  ctx.stroke()
-  ctx.fillStyle = color
-  ctx.beginPath()
-  ctx.arc(0, 0, 0.2, 0, TAU)
-  ctx.arc(0, 0, 0.065, 0, TAU, true)
-  ctx.fill()
 }

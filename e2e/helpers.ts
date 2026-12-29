@@ -26,7 +26,7 @@ export const settle = (p: Page) => p.waitForFunction(() => {
 
 export async function start(p: Page) {
   await p.goto('/')
-  await p.getByRole('button', { name: 'New game' }).click()
+  await p.getByRole('button', { name: 'Play', exact: true }).click()
   await p.waitForFunction(() => (window as any).ks.game())
   await settle(p)
 }

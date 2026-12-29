@@ -2,9 +2,7 @@ import { clamp, inOut, lerp } from './motion'
 
 export interface Insets { top: number; right: number; bottom: number; left: number }
 
-export const MAX_CELL = 76
-/** Below this size a cell is hard to hit with a finger. */
-const TOUCH_CELL = 38
+export const MAX_CELL = 96
 
 /** Board position on screen: `x`, `y` is its corner and `s` is the size of one cell. */
 export class Camera {
@@ -14,6 +12,8 @@ export class Camera {
   vx = 0
   vy = 0
   held = false
+  /** Smallest cell that is still easy to hit. Fingers need more than a mouse. */
+  comfort = 38
   insets: Insets = { top: 0, right: 0, bottom: 0, left: 0 }
   private move: { t0: number; ms: number; s0: number; s1: number; cx0: number; cy0: number; cx1: number; cy1: number } | null = null
   private zoomTo: { s: number; px: number; py: number } | null = null
@@ -27,11 +27,11 @@ export class Camera {
 
   fitSize() {
     const a = this.area
-    return Math.min(a.w / this.w, a.h / this.h, 56)
+    return Math.min(a.w / this.w, a.h / this.h, 68)
   }
 
   playSize() {
-    return Math.max(this.fitSize(), TOUCH_CELL)
+    return Math.max(this.fitSize(), this.comfort)
   }
 
   /** Where the board has to be so that it is not lost off screen. */

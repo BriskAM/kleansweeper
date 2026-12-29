@@ -1,4 +1,4 @@
-import '@fontsource-variable/outfit'
+import '@fontsource-variable/bricolage-grotesque'
 import './app.css'
 import { mount } from 'svelte'
 import { registerSW } from 'virtual:pwa-register'

@@ -134,3 +134,24 @@ describe('no-guess boards', () => {
     }
   }, 60000)
 })
+
+describe('economy and themes', () => {
+  it('pays custom boards by the level they match, and never for tiny ones', async () => {
+    const { price, reward } = await import('../src/state/economy')
+    expect(reward('custom', { w: 6, h: 6, mines: 10 })).toBe(0)
+    expect(reward('custom', { w: 40, h: 40, mines: 4 })).toBe(0)
+    expect(reward('custom', { w: 30, h: 16, mines: 99 })).toBe(30)
+    expect(reward('medium', { w: 16, h: 16, mines: 40 })).toBe(10)
+    expect(price(0, 3)).toBe(10)
+  })
+  it('every theme is readable in light and dark', async () => {
+    const { contrast, hex, palette, THEMES } = await import('../src/render/themes')
+    for (const t of THEMES)
+      for (const c of [t.dark, t.light]) {
+        const p = palette(c)
+        expect(contrast(p.fg, p.bg), `${t.name} numbers`).toBeGreaterThan(7)
+        expect(contrast(p.onTile, p.tile), `${t.name} text on tiles`).toBeGreaterThan(4.5)
+        expect(contrast(p.tile, hex(c.bg)), `${t.name} tiles`).toBeGreaterThan(3)
+      }
+  })
+})

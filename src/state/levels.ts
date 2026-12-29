@@ -1,7 +1,7 @@
 import type { Config } from '../core/game'
 import type { Challenge } from '../core/generate'
 
-export type LevelId = 'easy' | 'medium' | 'hard' | 'extreme' | 'custom'
+export type LevelId = 'easy' | 'medium' | 'hard' | 'extreme' | 'custom' | 'shared'
 export interface Level extends Config { id: LevelId; name: string; challenge: Challenge }
 
 /** Sizes are given for a tall screen. Wide screens get them turned. */

@@ -1,33 +1,36 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { fade, fly } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
   import { FLAG, Game, HIDDEN, OPEN, type Change } from './core/game'
   import { findHint, type Hint } from './core/hint'
   import { attachInput } from './render/input'
-  import { Renderer, type Circle } from './render/renderer'
-  import { css, THEMES } from './render/themes'
+  import { Renderer, type Frame } from './render/renderer'
+  import { css, THEMES, type Palette } from './render/themes'
   import { makeBoard, warmUp } from './state/generator'
-  import { LEVELS, maxMines, type Level } from './state/levels'
+  import { earnAt, hints, price, reward, STARTING_HINTS } from './state/economy'
+  import { setFavicon } from './state/favicon'
+  import { LEVELS, type Level } from './state/levels'
   import {
-    dropGame, emptyRecord, exportProgress, loadGame, loadRecords, loadSettings, parseProgress,
-    saveGame, saveRecords, saveSettings, type Mode, type Records, type SavedGame,
+    dropGame, emptyRecord, exportProgress, loadRecords, loadSessions, loadSettings, loadWallet, parseProgress,
+    replaceGames, saveGame, saveRecords, saveSettings, saveWallet, type Mode, type Records, type Sessions,
   } from './state/store'
+  import { decodeBoard, encodeBoard, shareUrl } from './state/share'
+  import Glyph from './ui/Glyph.svelte'
+  import Home, { type SheetName } from './ui/Home.svelte'
   import Icon from './ui/Icon.svelte'
-  import Mine from './ui/Mine.svelte'
+  import Look from './ui/Look.svelte'
   import Sheet from './ui/Sheet.svelte'
 
   const settings = $state(loadSettings())
   let records = $state<Records>({})
-  let saved = $state.raw<SavedGame | null>(null)
+  let sessions = $state.raw<Sessions>({})
+  let wallet = $state(STARTING_HINTS)
 
   let screen = $state<'home' | 'game'>('home')
-  let mineClosed = $state(false)
-  let mineHidden = $state(false)
-  let turn = $state(0)
-  let slide = $state(1)
-  let sheet = $state<'settings' | 'stats' | 'help' | null>(null)
-  let themesOpen = $state(false)
+  let card = $state<HTMLElement>()
+  let lifted = $state(false)
+  let sheet = $state<SheetName | null>(null)
 
   let game: Game | null = null
   let meta = { level: 'easy' as Level['id'], mode: 'fair' as Mode, hints: 0, replay: false, first: -1 }
@@ -38,13 +41,17 @@
   let making = $state(false)
   let hint = $state.raw<Hint | null>(null)
   let hintStage = $state(0)
+  /** The next hint step costs more than the player has. */
+  let broke = $state(false)
+  let earned = $state(0)
+  /** A hint that was paid for stays available until the board changes. */
+  let bought: { hint: Hint; stage: number } | null = null
   let newBest = $state(false)
   let toast = $state('')
   let spoken = $state('')
   let ended = $state(false)
 
   let canvas: HTMLCanvasElement
-  let mineBox: HTMLElement
   let filePicker = $state<HTMLInputElement>()
   let r: Renderer
   let ready = $state(false)
@@ -58,9 +65,19 @@
   const calm = $derived(settings.calm || systemWantsCalm)
   let wide = $state(innerWidth > innerHeight)
   const level = $derived.by((): Level => {
+    const s = settings.level === 'shared' && sessions.shared
+    if (s) return { id: 'shared', name: 'Shared board', w: s.board.w, h: s.board.h, mines: s.board.mines, challenge: 'any' }
     const l = LEVELS.find((l) => l.id === settings.level) ?? LEVELS[0]
     if (l.id === 'custom') return { ...l, ...settings.custom }
     return wide ? { ...l, w: l.h, h: l.w } : l
+  })
+  const systemDark = matchMedia('(prefers-color-scheme: dark)')
+  let systemIsDark = $state(systemDark.matches)
+  const dark = $derived(settings.appearance === 'auto' ? systemIsDark : settings.appearance === 'dark')
+  const colours = $derived.by(() => {
+    if (settings.theme === 'own') return settings.own
+    const t = THEMES.find((t) => t.id === settings.theme) ?? THEMES[0]
+    return dark ? t.dark : t.light
   })
   const canVibrate = 'vibrate' in navigator
 
@@ -69,7 +86,17 @@
     if (!ready) return
     r.calm = calm
     r.dimDone = settings.dimDone
+    r.colourNumbers = settings.colourNumbers
+    document.documentElement.classList.toggle('calm', calm)
     r.wake()
+  })
+  let shown: Palette | null = null
+  $effect(() => {
+    if (ready) r.setMarks(settings.mine, settings.flag)
+    if (ready && shown) setFavicon(shown, settings.mine)
+  })
+  $effect(() => {
+    if (ready) r.setTheme({ ...colours })
   })
 
   const clock = (s: number) => {
@@ -89,14 +116,18 @@
   function insets() {
     const css = getComputedStyle(document.documentElement)
     const safe = (side: string) => parseFloat(css.getPropertyValue(`--safe-${side}`)) || 0
+    const rail = railQuery.matches
     r.camera.insets = {
-      top: safe('top') + 72, bottom: safe('bottom') + (ended ? 172 : hint ? 250 : 100),
-      left: safe('left') + 12, right: safe('right') + 12,
+      top: safe('top') + (rail ? 14 : 76), bottom: safe('bottom') + (ended ? 232 : hint ? (rail ? 190 : 270) : rail ? 14 : 104),
+      left: safe('left') + (rail ? 142 : 12), right: safe('right') + (rail ? 14 : 12),
     }
+    // A mouse can hit much smaller cells than a finger.
+    r.camera.comfort = matchMedia('(pointer: coarse)').matches ? (Math.min(innerWidth, innerHeight) >= 700 ? 46 : 38) : 24
   }
-  const mineCircle = (): Circle => {
-    const b = mineBox.getBoundingClientRect()
-    return { x: b.x + b.width / 2, y: b.y + b.height / 2, r: b.width * 0.3 }
+  const railQuery = matchMedia('(min-width: 860px), (orientation: landscape) and (max-height: 500px)')
+  const cardFrame = (): Frame => {
+    const b = card!.getBoundingClientRect()
+    return { x: b.x, y: b.y, w: b.width, h: b.height, r: 24 }
   }
   const wait = (ms: number) => new Promise((ok) => setTimeout(ok, calm ? 0 : ms))
 
@@ -107,9 +138,10 @@
     tool = 'dig'
     hint = null
     hintStage = 0
+    bought = null
+    earned = 0
     newBest = false
     ended = g.status === 'won' || g.status === 'lost'
-    themesOpen = false
     focus = null
     insets()
     r.cursor = null
@@ -123,14 +155,13 @@
     if (screen === 'game') return
     warmUp()
     const me = ++visit
-    const at = mineCircle()
     history.pushState({ view: 'game' }, '')
     screen = 'game'
-    mineClosed = true
-    await wait(190)
+    await wait(170)
     if (me !== visit) return
+    const at = cardFrame()
     begin(g, m, time)
-    mineHidden = true
+    lifted = true
     const resumed = g.status === 'playing'
     const opened = r.setIris(at, true)
     if (!resumed) return
@@ -138,18 +169,26 @@
     if (me === visit) zoomToPlay(m.first)
   }
 
-  const newGame = () => enter(new Game(level), { level: level.id, mode: settings.mode, hints: 0, replay: false, first: -1 })
-  function resume() {
-    if (saved) enter(Game.restore(saved.board), { level: saved.level, mode: saved.mode, hints: saved.hints, replay: saved.replay, first: saved.first }, saved.seconds)
+  function play(fresh: boolean) {
+    const s = sessions[level.id]
+    if (s && !fresh) enter(Game.restore(s.board), { level: s.level, mode: s.mode, hints: s.hints, replay: s.replay, first: s.first }, s.seconds)
+    else enter(new Game(level), { level: level.id, mode: settings.mode, hints: 0, replay: false, first: -1 })
   }
 
-  /** Start again from the end screen. The board closes into its centre and opens as a new one. */
+  /** A shared board is gone once it is finished, so its card must not stay selected. */
+  function leaveShared() {
+    if (settings.level === 'shared' && !sessions.shared) settings.level = 'easy'
+  }
+
+  /** Start again from the end screen. The board closes into one tile and opens as a new one. */
   async function again(replay: boolean) {
     const old = game
     if (!old || leaving) return
+    if (!replay) leaveShared()
     const me = visit
     const fresh = new Game(replay ? old : level)
-    const at = { x: innerWidth / 2, y: innerHeight / 2, r: 26 }
+    const c = r.camera
+    const at = { x: c.x + (old.w * c.s) / 2 - 34, y: c.y + (old.h * c.s) / 2 - 34, w: 68, h: 68, r: 18 }
     ended = false
     await r.setIris(at, false)
     if (me !== visit) return
@@ -171,17 +210,17 @@
     visit++
     keep()
     clearHint()
-    themesOpen = false
+    leaveShared()
     screen = 'home'
-    await r.setIris(mineCircle(), false)
+    await tick()
+    await r.setIris(cardFrame(), false)
     r.clear()
     game = null
-    mineHidden = false
+    lifted = false
     leaving = false
-    requestAnimationFrame(() => (mineClosed = false))
   }
 
-  function openSheet(name: NonNullable<typeof sheet>) {
+  function openSheet(name: SheetName) {
     history.pushState({ view: 'sheet' }, '')
     sheet = name
   }
@@ -213,8 +252,9 @@
   function keep() {
     if (!game) return
     if (game.status === 'playing') {
-      saved = { board: game.snapshot(), ...meta, seconds }
-      saveGame(saved)
+      const s = { board: game.snapshot(), ...meta, seconds }
+      sessions = { ...sessions, [meta.level]: s }
+      saveGame(s)
     }
   }
 
@@ -242,6 +282,7 @@
     const changed = c.opened.length + c.flagged.length + c.unflagged.length > 0 || c.exploded !== null
     if (!changed) return
     clearHint()
+    bought = null
     focus = c.origin
     r.apply(c)
     if (c.exploded !== null) buzz([60, 40, 120])
@@ -253,13 +294,17 @@
   }
 
   function finish(won: boolean) {
-    saved = null
-    dropGame()
+    sessions = { ...sessions, [meta.level]: undefined }
+    dropGame(meta.level)
     ended = true
     insets()
     minesLeft = won ? 0 : minesLeft
     spoken = won ? `Board cleared in ${clock(seconds)}` : 'You hit a mine'
     if (meta.replay) return
+    if (won) {
+      earned = reward(meta.level, game!)
+      setWallet(wallet + earned)
+    }
     const key = `${meta.level}:${meta.mode}`
     const rec = { ...(records[key] ?? emptyRecord()) }
     rec.played++
@@ -294,31 +339,68 @@
   }
   const other = () => (tool === 'dig' ? 'flag' : 'dig')
 
+  function setWallet(v: number) {
+    wallet = v
+    saveWallet(v)
+  }
+  /** Pay for the steps between two hint stages. Returns false when there is not enough. */
+  function pay(from: number, to: number) {
+    const cost = settings.freeHints ? 0 : price(from, to)
+    broke = cost > wallet
+    if (broke) return false
+    if (cost) setWallet(wallet - cost)
+    return true
+  }
+
   function askHint() {
     if (!game || status !== 'playing') return
     if (hint) return void moreHint()
-    const h = findHint(game, focus)
-    if (!h) return say(meta.mode === 'fair' ? 'No logical move found here.' : 'Nothing can be proved here. You will have to guess.')
-    meta.hints++
+    const h = bought?.hint ?? findHint(game, focus)
+    if (!h) return say(meta.mode === 'fair' ? 'No logical move found here.' : 'Nothing can be proved here, so you will have to guess. No charge.')
+    const stage = bought?.stage ?? 1
+    if (!bought) {
+      if (!pay(0, 1)) return
+      meta.hints++
+      bought = { hint: h, stage }
+    }
     hint = h
-    hintStage = 1
+    hintStage = stage
     insets()
-    r.showHint(h, 1)
-    spoken = 'Hint: look at the marked area'
+    r.showHint(h, stage)
+    spoken = hintText
     keep()
   }
+  // A wrong flag has no numbers to explain, so it goes straight to the answer.
+  const nextStage = $derived(hintStage === 1 && !hint?.sources.length ? 3 : hintStage + 1)
+  const hintText = $derived(!hint ? '' : hintStage === 1 ? 'There is a move in the marked area. Can you see it?' : hintStage === 2 ? hint.why : hint.result)
   function moreHint() {
-    if (!hint) return
+    if (!hint || !bought) return
     if (hintStage >= 3) return clearHint()
-    hintStage = hintStage === 1 && !hint.sources.length ? 3 : hintStage + 1
+    if (!pay(hintStage, nextStage)) return clearHint(true)
+    hintStage = nextStage
+    bought.stage = hintStage
     r.showHint(hint, hintStage)
-    spoken = hintStage === 2 ? hint.why : hint.result
+    spoken = hintText
   }
-  function clearHint() {
+  function clearHint(stayBroke = false) {
+    if (!stayBroke) broke = false
     if (!hint) return
     hint = null
     insets()
     r.showHint(null)
+  }
+  const earnLevel = $derived.by(() => {
+    void broke
+    return LEVELS.find((l) => l.id === earnAt(meta.level))
+  })
+  /** Pause this game and go to an easier level to earn hints. */
+  async function goEarn() {
+    const to = earnLevel
+    if (!to) return
+    back()
+    await new Promise((ok) => addEventListener('popstate', ok, { once: true }))
+    await closing
+    settings.level = to.id
   }
 
   // ---------- keyboard ----------
@@ -331,8 +413,7 @@
   function key(e: KeyboardEvent) {
     if (sheet || e.metaKey || e.ctrlKey || e.altKey) return
     if (e.key === 'Escape') {
-      if (themesOpen) themesOpen = false
-      else if (hint) clearHint()
+      if (hint || broke) clearHint()
       else if (screen === 'game') back()
       return
     }
@@ -369,41 +450,60 @@
     }
   }
 
-  // ---------- home ----------
+  // ---------- sharing and save files ----------
 
-  function step(d: number) {
-    const at = LEVELS.findIndex((l) => l.id === settings.level)
-    settings.level = LEVELS[(at + d + LEVELS.length) % LEVELS.length].id
-    slide = d
-    turn += d
+  async function share(g: Game, first: number, mode: Mode, text: string) {
+    const url = shareUrl(encodeBoard(g, first, mode))
+    try {
+      if (navigator.share && matchMedia('(pointer: coarse)').matches) return await navigator.share({ title: 'KleanSweeper', text, url })
+      await navigator.clipboard.writeText(`${text} ${url}`)
+      say('Link copied. It opens this exact board.')
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') say('Could not share the link from this browser.')
+    }
   }
-  function custom(field: 'w' | 'h' | 'mines', v: number) {
-    const c = { ...settings.custom, [field]: v }
-    c.mines = Math.min(c.mines, maxMines(c.w, c.h))
-    settings.custom = c
+  function shareSaved() {
+    const s = sessions[settings.level]
+    if (s) share(Game.restore(s.board), s.first, s.mode, 'Try this KleanSweeper board.')
   }
-  function pickTheme(id: string) {
-    settings.theme = id
-    r.setTheme(THEMES.find((t) => t.id === id)!)
+  function shareResult() {
+    if (!game) return
+    const text = status === 'won' ? `I cleared this board in ${clock(seconds)}. Can you beat it?` : 'This board got me. Can you clear it?'
+    share(game, meta.first, meta.mode, text)
   }
+  /** Boards from links wait on the menu, so opening one never disturbs a running game. */
+  function openLink() {
+    const code = location.hash.match(/^#b=([\w-]+)$/)?.[1]
+    if (!code) return
+    history.replaceState(history.state, '', location.pathname + location.search)
+    const s = decodeBoard(code)
+    if (!s) return say('This link is damaged, so the board could not be opened.')
+    sessions = { ...sessions, shared: s }
+    saveGame(s)
+    if (screen === 'home') settings.level = 'shared'
+    else say('The shared board waits on the menu.')
+  }
+
   async function importFile(e: Event) {
     const input = e.currentTarget as HTMLInputElement
     const file = input.files?.[0]
     input.value = ''
     if (!file) return
     try {
-      records = parseProgress(await file.text())
+      const p = parseProgress(await file.text())
+      records = p.records
+      sessions = p.sessions
+      await replaceGames(p.sessions)
+      setWallet(p.wallet)
       await saveRecords($state.snapshot(records))
-      say('Progress restored.')
+      say('Your save is loaded.')
     } catch {
-      say('That file is not a KleanSweeper progress file. Nothing was changed.')
+      say('That file is not a KleanSweeper save file. Nothing was changed.')
     }
   }
 
   onMount(() => {
-    const theme = THEMES.find((t) => t.id === settings.theme) ?? THEMES[0]
-    r = new Renderer(canvas, theme)
-    ready = true
+    r = new Renderer(canvas, colours)
     const root = document.documentElement.style
     const bar = document.querySelector('meta[name=theme-color]')
     r.onPalette = (p) => {
@@ -411,15 +511,26 @@
       root.setProperty('--tile', css(p.tile))
       root.setProperty('--fg', css(p.fg))
       root.setProperty('--on-tile', css(p.onTile))
+    }
+    r.onTheme = (p) => {
+      shown = p
+      setFavicon(p, settings.mine)
+      root.colorScheme = p.dark ? 'dark' : 'light'
       bar?.setAttribute('content', `rgb(${p.bg.map(Math.round).join(',')})`)
     }
-    r.setTheme(theme)
-    r.calm = calm
+    r.announce()
+    ready = true
     insets()
     r.resize()
-    document.fonts.load('600 20px "Outfit Variable"', '12345678').then(() => r.wake())
+    document.fonts.load('650 20px "Bricolage Grotesque Variable"', '12345678').then(() => r.wake())
     loadRecords().then((v) => (records = v))
-    loadGame().then((v) => (saved = v?.board ? v : null))
+    loadSessions().then((v) => {
+      sessions = v
+      openLink()
+      leaveShared()
+    })
+    addEventListener('hashchange', openLink)
+    loadWallet().then((v) => (wallet = v))
 
     const detach = attachInput(canvas, r, {
       active: () => screen === 'game' && !leaving && !making && game !== null,
@@ -441,13 +552,18 @@
       r.wake()
     }
     let last = performance.now()
+    let ticks = 0
     const timer = setInterval(() => {
       const now = performance.now()
       if (status === 'playing' && screen === 'game' && !document.hidden) seconds += Math.min(now - last, 1000) / 1000
       last = now
+      // Moves save at once. This only keeps the clock fresh in case the app is killed.
+      if (++ticks % 50 === 0 && screen === 'game' && !document.hidden) keep()
     }, 200)
     const hide = () => document.hidden && screen === 'game' && keep()
     const motion = () => (systemWantsCalm = systemCalm.matches)
+    const light = () => (systemIsDark = systemDark.matches)
+    systemDark.addEventListener('change', light)
     addEventListener('resize', onResize)
     addEventListener('popstate', onBack)
     addEventListener('pagehide', keep)
@@ -461,15 +577,23 @@
       clearTimeout(idle)
       removeEventListener('resize', onResize)
       removeEventListener('popstate', onBack)
+      removeEventListener('hashchange', openLink)
       removeEventListener('pagehide', keep)
       document.removeEventListener('visibilitychange', hide)
       systemCalm.removeEventListener('change', motion)
+      systemDark.removeEventListener('change', light)
     }
   })
 
   const statRows = $derived(
     LEVELS.flatMap((l) => (['fair', 'classic'] as Mode[]).map((m) => ({ l, m, r: records[`${l.id}:${m}`] }))).filter((x) => x.r?.played),
   )
+  const verbs = matchMedia('(pointer: coarse)').matches ? ['Tap', 'Hold'] : ['Click', 'Right-click']
+  function zoom(by: number) {
+    if (by) r.camera.smoothZoom(innerWidth / 2, innerHeight / 2, by)
+    else r.camera.glideFit(performance.now(), calm ? 0 : 400)
+    r.wake()
+  }
   const ms = (n: number) => (calm ? 0 : n)
 </script>
 
@@ -478,121 +602,86 @@
 <canvas bind:this={canvas} class={{ live: screen === 'game' }} aria-label="Minesweeper board. Use the arrow keys to move, Space to dig and F to flag."></canvas>
 <div class="sr" aria-live="polite">{spoken}</div>
 
-<main class={['home', { off: screen !== 'home' }]} inert={screen !== 'home'}>
-  <div class="mine" bind:this={mineBox} style:visibility={mineHidden ? 'hidden' : 'visible'}><Mine closed={mineClosed} {turn} /></div>
-  <div class="menu">
-    <div class="picker">
-      <button class="round" onclick={() => step(-1)} aria-label="Previous difficulty"><Icon name="left" /></button>
-      <div class="names" aria-live="polite">
-        {#key settings.level}
-          <div class="name" in:fly={{ x: slide * ms(70), duration: ms(320), easing: cubicOut }} out:fly={{ x: slide * ms(-70), duration: ms(240), easing: cubicOut }}>
-            <strong>{level.name}</strong>
-            <span>{level.w} × {level.h}, {level.mines} mines</span>
-          </div>
-        {/key}
-      </div>
-      <button class="round" onclick={() => step(1)} aria-label="Next difficulty"><Icon name="right" /></button>
-    </div>
-
-    <div class={['custom', { shown: settings.level === 'custom' }]} inert={settings.level !== 'custom'}>
-      <div>
-        {#each [['w', 'Width', 6, 40], ['h', 'Height', 6, 40], ['mines', 'Mines', 4, maxMines(settings.custom.w, settings.custom.h)]] as const as [f, name, min, max]}
-          <label><span>{name}</span><input type="range" {min} {max} value={settings.custom[f]} oninput={(e) => custom(f, +e.currentTarget.value)} /><b>{settings.custom[f]}</b></label>
-        {/each}
-      </div>
-    </div>
-
-    <div class="modes" role="radiogroup" aria-label="Board type" style:--at={settings.mode === 'fair' ? 0 : 1}>
-      <button role="radio" aria-checked={settings.mode === 'fair'} onclick={() => (settings.mode = 'fair')}>No guessing</button>
-      <button role="radio" aria-checked={settings.mode === 'classic'} onclick={() => (settings.mode = 'classic')}>Classic</button>
-    </div>
-    <p class="note">{settings.mode === 'fair' ? 'Every board can be solved with logic.' : 'Fully random. Sometimes you have to take a risk.'}</p>
-
-    {#if saved}
-      <button class="big solid" onclick={resume}>Continue<small>{clock(saved.seconds)}</small></button>
-    {/if}
-    <button class={['big', { solid: !saved }]} onclick={newGame}>New game</button>
-  </div>
-  <nav>
-    <button class="round" onclick={() => openSheet('settings')} aria-label="Settings"><Icon name="settings" /></button>
-    <button class="round" onclick={() => openSheet('stats')} aria-label="Statistics"><Icon name="stats" /></button>
-    <button class="round" onclick={() => openSheet('help')} aria-label="How to play"><Icon name="help" /></button>
-  </nav>
-</main>
+<Home bind:settings={() => settings, (v) => Object.assign(settings, v)} bind:card {level} {sessions} {wallet} {lifted} {clock} {play} share={shareSaved} away={screen !== 'home'} open={openSheet} />
 
 {#if screen === 'game'}
-  <header class="bar" transition:fade={{ duration: ms(260) }}>
-    <button class="round" onclick={back} aria-label="Back to menu"><Icon name="back" /></button>
-    <div class="count"><strong><span class="dot"><Mine /></span>{minesLeft}</strong><span>{clock(seconds)}</span></div>
-    <span class="gap"></span>
+  <header class="bar" transition:fade={{ duration: ms(240) }}>
+    <button class="tool" onclick={back} aria-label="Pause and go to menu"><Icon name="back" /></button>
+    <div class="facts">
+      <span class="left"><Glyph kind="flag" id={settings.flag} size={22} /><b>{minesLeft}</b></span>
+      <span class="time"><Icon name="clock" size={21} /><b>{clock(seconds)}</b></span>
+    </div>
+    <button class="tool" onclick={() => openSheet('look')} aria-label="Look"><Icon name="look" /></button>
   </header>
-{/if}
 
-<div class={['themes', { open: themesOpen }]}>
-  <div class="strip" inert={!themesOpen}>
-    {#each THEMES as t, k (t.id)}
-      <button aria-label="{t.name} theme" aria-pressed={settings.theme === t.id} style:--b={t.bg} style:--t={t.tile} style:--k={k} onclick={() => pickTheme(t.id)}></button>
-    {/each}
-  </div>
-  <button class="round" onclick={() => (themesOpen = !themesOpen)} aria-label="Themes" aria-expanded={themesOpen}><Icon name="palette" /></button>
-</div>
-
-{#if screen === 'game' && !ended}
-  <div class="tools" transition:fly={{ y: ms(90), duration: ms(360), easing: cubicOut }}>
-    {#if hint}
-      <div class="hint" transition:fly={{ y: ms(24), duration: ms(260), easing: cubicOut }}>
-        <p>{hintStage === 1 ? 'There is a move in the marked area. Can you see it?' : hintStage === 2 ? hint.why : hint.result}</p>
-        <div><button onclick={clearHint}>Got it</button>{#if hintStage < 3}<button class="solid" onclick={moreHint}>{hintStage === 1 && hint.sources.length ? 'Tell me why' : 'Show me'}</button>{/if}</div>
+  {#if !ended}
+    <div class="dock" transition:fly={{ y: ms(railQuery.matches ? 0 : 100), x: ms(railQuery.matches ? -110 : 0), duration: ms(380), easing: cubicOut }}>
+      <div class="seg modes" role="radiogroup" aria-label="What a tap does" style:--n="2" style:--at={tool === 'dig' ? 0 : 1}>
+        <button role="radio" aria-checked={tool === 'dig'} onclick={() => (tool = tool === 'dig' ? 'flag' : 'dig')}><Icon name="dig" size={25} /><span>Dig<small>{tool === 'dig' ? verbs[0] : verbs[1]}</small></span></button>
+        <button role="radio" aria-checked={tool === 'flag'} onclick={() => (tool = tool === 'flag' ? 'dig' : 'flag')}><Glyph kind="flag" id={settings.flag} size={25} /><span>Flag<small>{tool === 'flag' ? verbs[0] : verbs[1]}</small></span></button>
       </div>
-    {/if}
-    <span class="gap"></span>
-    <div class="switch" role="radiogroup" aria-label="What a tap does" style:--at={tool === 'dig' ? 0 : 1}>
-      <button role="radio" aria-checked={tool === 'dig'} aria-label="Tap to dig" onclick={() => (tool = tool === 'dig' ? 'flag' : 'dig')}>
-        <svg viewBox="0 0 24 24" width="25" height="25" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 3.5l4 4M18.5 5.5l-8 8M7.5 10.5l6 6c-2 3.5-5.5 4.5-9.5 4 -.5-4 .5-8 3.5-10z" /></svg>
-      </button>
-      <button role="radio" aria-checked={tool === 'flag'} aria-label="Tap to flag" onclick={() => (tool = tool === 'flag' ? 'dig' : 'flag')}>
-        <svg viewBox="0 0 24 24" width="25" height="25" fill="currentColor" aria-hidden="true"><path d="M6 3.3a1.2 1.2 0 0 1 2.4 0v17.4a1.2 1.2 0 0 1-2.4 0zM9.5 4l9.3 3.7c1 .4 1 1.7 0 2.1L9.5 13.5z" /></svg>
-      </button>
+      <button class="ask" onclick={askHint} disabled={status !== 'playing'} aria-label={settings.freeHints ? 'Hint' : `Hint. You have ${hints(wallet)}`}><Icon name="bulb" size={26} /><b>{settings.freeHints ? '∞' : wallet / 10}</b></button>
+      <div class="zoom">
+        <button class="tool" onclick={() => zoom(1.3)} aria-label="Zoom in"><Icon name="plus" /></button>
+        <button class="tool" onclick={() => zoom(1 / 1.3)} aria-label="Zoom out"><Icon name="minus" /></button>
+        <button class="tool" onclick={() => zoom(0)} aria-label="Fit board"><Icon name="fit" /></button>
+      </div>
     </div>
-    <button class="round bulb" onclick={askHint} disabled={status !== 'playing'} aria-label="Hint"><Icon name="bulb" /></button>
-  </div>
-{/if}
+  {/if}
 
-{#if screen === 'game' && ended}
-  <section class="end" in:fly={{ y: ms(120), duration: ms(520), delay: ms(1000), easing: cubicOut }} out:fly={{ y: ms(120), duration: ms(240), easing: cubicOut }}>
-    <h1>{status === 'won' ? `Cleared in ${clock(seconds)}` : 'You hit a mine'}{#if newBest}<em>New best</em>{/if}</h1>
-    <div>
-      <button class="big" onclick={() => again(true)}>Same board</button>
-      <button class="big solid" onclick={() => again(false)}>New game</button>
+  {#if (hint || broke) && !ended}
+    <div class="card hint" transition:fly={{ y: ms(28), duration: ms(280), easing: cubicOut }}>
+      {#if broke}
+        <p><b>Not enough hints.</b> {earnLevel ? `Win ${earnLevel.name} to earn ${hints(reward(earnLevel.id, earnLevel))}. This game stays paused and waits for you.` : 'Win games to earn more, or turn on unlimited hints in Settings.'}</p>
+        <div><button class="btn" onclick={() => clearHint()}>Keep trying</button>{#if earnLevel}<button class="btn solid" onclick={goEarn}>Go to {earnLevel.name}</button>{/if}</div>
+      {:else}
+        <p>{hintText}</p>
+        <div><button class="btn" onclick={() => clearHint()}>Got it</button>{#if hintStage < 3}<button class="btn solid" onclick={moreHint}>{nextStage === 2 ? 'Tell me why' : 'Show me'}{#if !settings.freeHints}<small>{price(hintStage, nextStage) / 10}</small>{/if}</button>{/if}</div>
+      {/if}
     </div>
-  </section>
+  {/if}
+
+  {#if ended}
+    <section class="card end" in:fly={{ y: ms(120), duration: ms(520), delay: ms(1000), easing: cubicOut }} out:fly={{ y: ms(120), duration: ms(240), easing: cubicOut }}>
+      <h1>{status === 'won' ? `Cleared in ${clock(seconds)}` : 'You hit a mine'}</h1>
+      {#if newBest || earned}<p>{#if newBest}<b>New best time.</b> {/if}{#if earned}<Icon name="bulb" size={21} /> You earned {hints(earned)}.{/if}</p>{/if}
+      <div class="pair">
+        <button class="btn" onclick={() => again(true)}>Same board</button>
+        <button class="btn" onclick={shareResult}><Icon name="share" size={21} />Share</button>
+        <button class="btn solid wide" onclick={() => again(false)}>New game</button>
+      </div>
+    </section>
+  {/if}
 {/if}
 
 {#if toast}<div class="toast" role="status" transition:fly={{ y: ms(-20), duration: ms(260) }}>{toast}</div>{/if}
 
-{#if sheet === 'settings'}
+{#if sheet === 'look'}
+  <Sheet title="Look" clear {calm} close={back}><Look bind:settings={() => settings, (v) => Object.assign(settings, v)} {dark} /></Sheet>
+{:else if sheet === 'settings'}
   <Sheet title="Settings" {calm} close={back}>
     {#each [
+      ['freeHints', 'Unlimited hints', 'Hints cost nothing. Wins still add to your balance.'],
       ['autoFlag', 'Flag from numbers', 'Tapping a number flags its neighbours when they must all be mines.'],
       ['dimDone', 'Fade finished numbers', 'Numbers with all their mines flagged step back.'],
       ...(canVibrate ? [['haptics', 'Vibration', 'A light tap when you dig or flag.']] : []),
       ['calm', 'Reduce motion', 'Changes happen at once, without animation.'],
-    ] as ['autoFlag' | 'dimDone' | 'haptics' | 'calm', string, string][] as [k, name, text]}
+    ] as ['freeHints' | 'autoFlag' | 'dimDone' | 'haptics' | 'calm', string, string][] as [k, name, text]}
       <label class="row"><span><b>{name}</b><small>{text}</small></span><input type="checkbox" role="switch" bind:checked={settings[k]} /></label>
     {/each}
-    <h3>Your progress</h3>
-    <p class="soft">Progress stays on this device. Save a copy if you want to move it or keep it safe.</p>
+    <h3>Your save</h3>
+    <p class="soft">Games save by themselves after every move, one per level, on this device only. Export a file with your games, stats and hints to keep it safe or move it. Importing replaces what is here.</p>
     <div class="pair">
-      <button class="big" onclick={() => exportProgress($state.snapshot(settings), $state.snapshot(records))}>Export</button>
-      <button class="big" onclick={() => filePicker?.click()}>Import</button>
+      <button class="btn" onclick={() => exportProgress($state.snapshot(settings), $state.snapshot(records), wallet, sessions)}>Export</button>
+      <button class="btn" onclick={() => filePicker?.click()}>Import</button>
     </div>
     <input bind:this={filePicker} type="file" accept="application/json,.json" hidden onchange={importFile} />
   </Sheet>
 {:else if sheet === 'stats'}
-  <Sheet title="Statistics" {calm} close={back}>
+  <Sheet title="Stats" {calm} close={back}>
     {#each statRows as { l, m, r: s } (l.id + m)}
       <section class="stat">
-        <h3>{l.name}<small>{m === 'fair' ? 'No guessing' : 'Classic'}</small></h3>
+        <h3>{l.name}{m === 'classic' ? ', classic' : ''}</h3>
         <div class="meter"><i style:width="{(s.won / s.played) * 100}%"></i></div>
         <dl>
           <div><dt>Won</dt><dd>{s.won} of {s.played}</dd></div>
@@ -607,18 +696,21 @@
     {#if statRows.length}<p class="soft">Games where you used a hint do not set a best time.</p>{/if}
   </Sheet>
 {:else if sheet === 'help'}
-  <Sheet title="How to play" {calm} close={back}>
-    <p>A number tells you how many mines touch that cell, corners included. Open every cell that is not a mine.</p>
+  <Sheet title="Help" {calm} close={back}>
+    <p class="lead">A number tells you how many mines touch that cell, corners included. Open every cell that is not a mine.</p>
     <dl class="help">
-      <div><dt>Tap</dt><dd>Dig a cell</dd></div>
-      <div><dt>Hold or right-click</dt><dd>Place or remove a flag</dd></div>
-      <div><dt>Tap a number</dt><dd>Open the cells around it once its mines are flagged</dd></div>
-      <div><dt>Bottom switch</dt><dd>Swap what tap and hold do</dd></div>
-      <div><dt>Drag and pinch</dt><dd>Move and zoom</dd></div>
-      <div><dt>Keyboard</dt><dd>Arrows move, Space digs, F flags, H gives a hint, + and - zoom, 0 fits the board</dd></div>
+      <div><dt>Dig mode</dt><dd>Tap digs, hold places a flag</dd></div>
+      <div><dt>Flag mode</dt><dd>Tap places a flag, hold digs</dd></div>
+      <div><dt>Tap a number</dt><dd>Opens the cells around it once its mines are flagged</dd></div>
+      <div><dt>Move</dt><dd>Drag, pinch or use the mouse wheel</dd></div>
+      <div><dt>Mouse</dt><dd>Right-click does what holding does</dd></div>
+      <div><dt>Keyboard</dt><dd>Arrows move, Space digs, F flags, X swaps the mode, H gives a hint, + and - zoom, 0 fits the board</dd></div>
     </dl>
+    <h3>Earning hints</h3>
+    <p class="soft">Win to earn: Easy {reward('easy', LEVELS[0]) / 10}, Medium {reward('medium', LEVELS[1]) / 10}, Hard {reward('hard', LEVELS[2]) / 10}, Extreme {reward('extreme', LEVELS[3]) / 10}. A hint has three steps: where to look costs {price(0, 1) / 10}, why costs {price(1, 2) / 10} and the answer costs {price(2, 3) / 10}.</p>
+    <p class="soft">Stuck? Leave your game paused and win an easier one. Each level keeps its own paused game.</p>
     <h3>Install it</h3>
-    <p class="soft">On iPhone, open this page in Safari, tap Share, then Add to Home Screen. On Android, use the browser menu and choose Install or Add to Home screen. It works offline after that.</p>
+    <p class="soft">On iPhone or iPad, open this page in Safari, tap Share, then Add to Home Screen. On Android or a computer, use the browser menu and choose Install. It works offline after that.</p>
     <p class="soft">KleanSweeper is free software under the GPL. <a href="https://github.com/BriskAM/kleansweeper" target="_blank" rel="noreferrer">Source code</a></p>
   </Sheet>
 {/if}
@@ -628,87 +720,60 @@
   canvas:not(.live) { pointer-events: none; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-  .home { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: clamp(18px, 4.5dvh, 44px); overflow-y: auto; padding: calc(var(--safe-top) + 64px) 24px calc(var(--safe-bottom) + 20px); }
-  .home.off { pointer-events: none; }
-  .mine { width: clamp(110px, 23dvh, 190px); aspect-ratio: 1; flex: none; }
-  .menu { width: min(360px, 100%); display: flex; flex-direction: column; gap: 12px; }
-  .menu, nav { transition: opacity 260ms, transform 420ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-  .off .menu, .off nav { opacity: 0; transform: translateY(14px); }
-  .picker { display: flex; align-items: center; justify-content: space-between; }
-  .names { display: grid; flex: 1; overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); }
-  .name { grid-area: 1 / 1; text-align: center; }
-  .name strong { display: block; font-size: 24px; font-weight: 600; }
-  .name span, .note { font-size: 14px; color: var(--soft); }
-  .note { text-align: center; margin: -2px 0 8px; }
-  .custom { display: grid; grid-template-rows: 0fr; opacity: 0; margin-top: -12px; transition: grid-template-rows 360ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 240ms, margin 360ms; }
-  .custom.shown { grid-template-rows: 1fr; opacity: 1; margin-top: 0; }
-  .custom > div { overflow: hidden; }
-  .custom label { display: grid; grid-template-columns: 58px 1fr 36px; gap: 12px; align-items: center; height: 40px; font-size: 15px; }
-  .custom b { text-align: right; font-variant-numeric: tabular-nums; }
-  input[type='range'] { width: 100%; accent-color: var(--tile); }
+  .bar { position: fixed; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; padding: calc(var(--safe-top) + 8px) calc(var(--safe-right) + 10px) 8px calc(var(--safe-left) + 10px); background: var(--bg); }
+  .facts { display: flex; gap: 22px; font-size: 21px; }
+  .facts span { display: flex; align-items: center; gap: 7px; }
+  .facts b { min-width: 2ch; }
+  .time b { min-width: 3.2ch; }
 
-  .modes, .switch { position: relative; display: grid; grid-template-columns: 1fr 1fr; background: var(--raise); border-radius: 99px; padding: 4px; }
-  .modes::before, .switch::before { content: ''; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border-radius: 99px; background: var(--tile); transform: translateX(calc(var(--at) * 100%)); transition: transform 380ms cubic-bezier(0.3, 1.35, 0.5, 1); }
-  .modes::before { background: color-mix(in srgb, var(--bg) 78%, var(--fg)); }
-  .modes button, .switch button { position: relative; background: none; border: 0; }
-  .modes button { height: 40px; font-size: 15px; font-weight: 500; opacity: 0.65; transition: opacity 200ms; }
-  .modes button[aria-checked='true'] { opacity: 1; }
-  .switch button { width: 66px; height: 54px; display: grid; place-items: center; border-radius: 99px; color: var(--fg); transition: color 200ms; }
-  .switch button[aria-checked='true'] { color: var(--on-tile); }
-  nav { display: flex; gap: 20px; }
+  .dock { position: fixed; left: 50%; translate: -50% 0; bottom: calc(var(--safe-bottom) + 14px); width: min(420px, calc(100% - 24px)); box-sizing: border-box; display: flex; gap: 6px; padding: 7px; background: var(--bg); border-radius: var(--r-l); box-shadow: 0 4px 28px rgb(0 0 0 / 0.26); }
+  .modes { flex: 1; background: var(--raise); }
+  .modes button { height: 56px; display: flex; align-items: center; justify-content: center; gap: 9px; text-align: left; font-size: 18px; line-height: 1.05; }
+  .modes small { display: block; font-size: 13.5px; font-weight: 450; margin-top: 2px; }
+  .ask { flex: none; min-width: 78px; padding: 0 12px; display: flex; align-items: center; justify-content: center; gap: 5px; border: 0; border-radius: var(--r-m); background: var(--raise); font-size: 18px; transition: transform var(--spring); }
+  .ask:active:not(:disabled) { transform: scale(0.93); }
+  .zoom { display: none; }
 
-  .bar { position: fixed; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; height: calc(var(--safe-top) + 60px); padding: var(--safe-top) calc(var(--safe-right) + 10px) 0 calc(var(--safe-left) + 10px); background: color-mix(in srgb, var(--bg) 86%, transparent); }
-  .gap { width: 46px; flex: none; }
-  .count { display: flex; align-items: baseline; gap: 16px; font-variant-numeric: tabular-nums; }
-  .count strong { display: flex; align-items: center; gap: 7px; font-size: 20px; font-weight: 600; }
-  .count > span { min-width: 44px; font-size: 17px; color: var(--soft); }
-  .dot { width: 19px; height: 19px; display: block; }
-
-  .themes { position: fixed; top: calc(var(--safe-top) + 7px); right: calc(var(--safe-right) + 10px); left: calc(var(--safe-left) + 10px); display: flex; justify-content: flex-end; pointer-events: none; z-index: 3; }
-  .themes > .round { pointer-events: auto; flex: none; }
-  .strip { display: flex; align-items: center; overflow-x: auto; scrollbar-width: none; background: color-mix(in srgb, var(--bg) 88%, var(--fg)); border-radius: 99px; padding: 0 4px; margin-right: 6px; clip-path: inset(0 0 0 100% round 99px); transition: clip-path 420ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-  .open .strip { clip-path: inset(0 round 99px); pointer-events: auto; }
-  .strip button { flex: none; width: 40px; height: 46px; padding: 0; border: 0; background: none; display: grid; place-items: center; transform: scale(0.4); opacity: 0; transition: transform 380ms cubic-bezier(0.3, 1.5, 0.5, 1), opacity 200ms; }
-  .open .strip button { transform: none; opacity: 1; transition-delay: calc((9 - var(--k)) * 22ms); }
-  .strip button::before { content: ''; width: 28px; height: 28px; border-radius: 50%; box-sizing: border-box; background: var(--t); border: 8px solid var(--b); transition: border-width 260ms, box-shadow 260ms; }
-  .strip button[aria-pressed='true']::before { border-width: 4px; box-shadow: 0 0 0 2px var(--fg); }
-
-  .tools { position: fixed; bottom: calc(var(--safe-bottom) + 18px); left: 0; right: 0; display: flex; justify-content: center; align-items: center; gap: 14px; pointer-events: none; }
-  .tools > :not(.gap) { pointer-events: auto; }
-  .switch { background: var(--bg); box-shadow: 0 0 0 1px var(--line), 0 6px 24px rgb(0 0 0 / 0.22); }
-  .bulb { background: var(--bg); box-shadow: 0 0 0 1px var(--line), 0 6px 24px rgb(0 0 0 / 0.22); }
-  .hint { position: absolute; bottom: calc(100% + 14px); width: min(400px, calc(100% - 28px)); box-sizing: border-box; background: var(--bg); border-radius: 24px; padding: 18px 18px 14px 22px; box-shadow: 0 0 0 1px var(--line), 0 10px 36px rgb(0 0 0 / 0.3); }
-  .hint p { margin: 0 0 12px; line-height: 1.45; }
+  .card { position: fixed; left: var(--rail, 0px); right: 0; margin: auto; bottom: calc(var(--safe-bottom) + 100px); width: min(420px, calc(100% - var(--rail, 0px) - 24px)); box-sizing: border-box; background: var(--bg); border-radius: var(--r-l); padding: 18px; box-shadow: 0 4px 28px rgb(0 0 0 / 0.26); }
+  .hint p { margin: 0 4px 14px; font-size: 17px; line-height: 1.4; }
   .hint div { display: flex; justify-content: flex-end; gap: 8px; }
-  .hint button:not(.solid) { background: none; }
-  .hint button { height: 42px; padding: 0 18px; border-radius: 99px; border: 0; font-weight: 600; }
+  .hint .btn { height: 46px; }
+  .hint .btn small { margin-left: 9px; font-size: 15px; font-weight: 500; }
+  .end { bottom: calc(var(--safe-bottom) + 12px); box-shadow: none; text-align: center; }
+  .end h1 { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 14px; }
+  .end p { margin: -8px 0 14px; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 17px; }
 
-  .end { position: fixed; left: 0; right: 0; bottom: calc(var(--safe-bottom) + 20px); margin: auto; width: min(420px, calc(100% - 32px)); text-align: center; }
-  .end h1 { font-size: 26px; font-weight: 600; margin: 0 0 16px; }
-  .end em { font-style: normal; font-size: 14px; background: var(--tile); color: var(--on-tile); border-radius: 99px; padding: 5px 12px; margin-left: 12px; vertical-align: 4px; }
-  .end div, .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .end .btn { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .wide { grid-column: 1 / 3; }
 
-  .toast { position: fixed; z-index: 20; top: calc(var(--safe-top) + 74px); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 48px); box-sizing: border-box; background: var(--fg); color: var(--bg); padding: 12px 20px; border-radius: 20px; font-weight: 500; text-align: center; }
+  .toast { position: fixed; z-index: 20; top: calc(var(--safe-top) + 78px); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 40px); box-sizing: border-box; background: var(--fg); color: var(--bg); padding: 13px 18px; border-radius: var(--r-m); font-weight: 550; text-align: center; }
 
-  .row { display: flex; align-items: center; gap: 18px; padding: 13px 0; cursor: pointer; }
-  .row span { flex: 1; }
-  .row b { font-weight: 500; }
-  .row small { display: block; margin-top: 2px; font-size: 14px; color: var(--soft); }
-  .row input { appearance: none; flex: none; width: 52px; height: 32px; margin: 0; border-radius: 99px; background: color-mix(in srgb, var(--bg) 72%, var(--fg)); position: relative; transition: background 240ms; cursor: pointer; }
-  .row input::before { content: ''; position: absolute; inset: 4px auto 4px 4px; width: 24px; border-radius: 50%; background: var(--bg); transition: transform 340ms cubic-bezier(0.3, 1.4, 0.5, 1); }
-  .row input:checked { background: var(--tile); }
-  .row input:checked::before { transform: translateX(20px); }
-  h3 { margin: 20px 0 6px; font-size: 17px; font-weight: 600; }
-  h3 small { margin-left: 10px; font-size: 14px; font-weight: 400; color: var(--soft); }
-  .soft { color: var(--soft); line-height: 1.5; font-size: 15px; }
+  /* PC, landscape tablets and phones on their side: one rail on the left, full height for the board. */
+  @media (min-width: 860px), (orientation: landscape) and (max-height: 500px) {
+    .bar, .dock { --w: 118px; left: calc(var(--safe-left) + 10px); right: auto; width: var(--w); box-sizing: border-box; background: none; padding: 0; box-shadow: none; }
+    .card { --rail: calc(var(--safe-left) + 128px); bottom: calc(var(--safe-bottom) + 14px); }
+    .bar { top: calc(var(--safe-top) + 12px); flex-wrap: wrap; justify-content: space-between; gap: 14px 0; }
+    .facts { order: 3; flex-direction: column; gap: 8px; width: 100%; font-size: 20px; padding-left: 8px; }
+    .dock { translate: none; flex-direction: column; bottom: calc(var(--safe-bottom) + 12px); }
+    .modes { grid-template-columns: 1fr; flex: none; --x: 0; --y: var(--at); }
+    .modes::before { width: auto; right: 4px; bottom: auto; height: calc((100% - 8px) / 2); }
+    .modes button { padding: 0 4px; gap: 6px; font-size: 16px; height: 58px; }
+    .modes small { font-size: 13px; white-space: nowrap; }
+    .ask { height: 52px; }
+  }
+  @media (min-width: 860px) and (min-height: 620px) { .zoom { display: grid; justify-items: center; background: var(--raise); border-radius: var(--r-m); } }
+  @media (orientation: landscape) and (max-height: 500px) { .facts { gap: 4px; } .bar { row-gap: 6px; } .modes button { height: 48px; } }
+
   .stat { margin-bottom: 26px; }
-  .meter { height: 8px; border-radius: 9px; background: var(--raise); overflow: hidden; margin: 10px 0 14px; }
-  .meter i { display: block; height: 100%; min-width: 8px; border-radius: 9px; background: var(--tile); }
+  .stat h3 { margin-top: 10px; }
+  .meter { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; margin-bottom: 14px; }
+  .meter i { display: block; height: 100%; border-radius: 5px; background: var(--tile); }
   dl { margin: 0; }
   .stat dl { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 24px; }
-  .stat dl div { display: flex; justify-content: space-between; font-size: 15px; }
+  .stat dl div { display: flex; justify-content: space-between; }
   dt { color: var(--soft); }
-  dd { margin: 0; font-variant-numeric: tabular-nums; }
-  .help div { display: grid; grid-template-columns: 128px 1fr; gap: 14px; padding: 9px 0; line-height: 1.4; }
+  dd { margin: 0; }
+  .lead { font-size: 18px; line-height: 1.45; margin: 4px 0 14px; }
+  .help div { display: grid; grid-template-columns: 110px 1fr; gap: 14px; padding: 8px 0; line-height: 1.4; }
   a { color: inherit; }
 </style>

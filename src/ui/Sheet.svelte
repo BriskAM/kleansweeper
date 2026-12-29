@@ -3,8 +3,10 @@
   import { fade, fly } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
   import Icon from './Icon.svelte'
-  let { title, calm, close, children }: { title: string; calm: boolean; close: () => void; children: Snippet } = $props()
+  let { title, calm, clear = false, close, children }: { title: string; clear?: boolean; calm: boolean; close: () => void; children: Snippet } = $props()
   let dialog: HTMLElement
+  // Bottom sheet on phones. On wide screens a side panel, so the board stays in view.
+  const wide = matchMedia('(min-width: 860px)').matches
   $effect(() => {
     const before = document.activeElement as HTMLElement | null
     dialog.focus()
@@ -22,23 +24,28 @@
   }
 </script>
 
-<div class="wrap">
+<div class={['wrap', { clear }]}>
   <button class="scrim" tabindex="-1" aria-label="Close" onclick={close} transition:fade={{ duration: calm ? 0 : 220 }}></button>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div class="sheet" role="dialog" aria-modal="true" aria-label={title} tabindex="-1" bind:this={dialog} onkeydown={trap}
-    transition:fly={{ y: calm ? 0 : 420, duration: calm ? 0 : 380, easing: cubicOut, opacity: 1 }}>
-    <header><h2>{title}</h2><button class="round" onclick={close} aria-label="Close"><Icon name="close" size={20} /></button></header>
+    transition:fly={{ x: wide && !calm ? 460 : 0, y: wide || calm ? 0 : 460, duration: calm ? 0 : 400, easing: cubicOut, opacity: 1 }}>
+    <header><h2>{title}</h2><button class="tool" onclick={close} aria-label="Close"><Icon name="close" size={22} /></button></header>
     <div class="body">{@render children()}</div>
   </div>
 </div>
 
 <style>
   .wrap { position: fixed; inset: 0; z-index: 10; display: grid; align-items: end; justify-items: center; overflow: hidden; }
-  .scrim { position: absolute; inset: 0; border: 0; border-radius: 0; background: color-mix(in srgb, var(--bg) 45%, rgb(0 0 0 / 0.55)); }
-  .sheet { position: relative; width: min(460px, 100%); max-height: 86dvh; display: flex; flex-direction: column; background: color-mix(in srgb, var(--bg) 93%, var(--fg)); border-radius: 28px 28px 0 0; outline: 0; padding-bottom: env(safe-area-inset-bottom); }
-  .sheet::after { content: ''; position: absolute; top: 100%; left: 0; right: 0; height: 100px; background: inherit; }
-  header { display: flex; align-items: center; justify-content: space-between; padding: 18px 18px 8px 26px; }
-  h2 { margin: 0; font-size: 22px; font-weight: 600; }
-  .body { overflow-y: auto; padding: 4px 26px 28px; overscroll-behavior: contain; }
-  @media (min-width: 700px) { .wrap { align-items: center; } .sheet { border-radius: 28px; } .sheet::after { display: none; } }
+  .scrim { position: absolute; inset: 0; border: 0; border-radius: 0; background: rgb(0 0 0 / 0.42); }
+  /* Colour choices show on the real board behind the sheet. */
+  .clear .scrim { background: none; }
+  .sheet { position: relative; width: min(520px, 100%); box-sizing: border-box; max-height: 84dvh; display: flex; flex-direction: column; background: var(--raise); border-radius: var(--r-l) var(--r-l) 0 0; outline: 0; padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 0 44px rgb(0 0 0 / 0.24); }
+  .clear .sheet { max-height: 62dvh; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 8px 24px; }
+  h2 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
+  .body { overflow-y: auto; padding: 4px 24px 26px; overscroll-behavior: contain; }
+  @media (min-width: 860px) {
+    .wrap { justify-items: end; align-items: stretch; padding: 14px; }
+    .sheet, .clear .sheet { width: 420px; max-height: none; border-radius: var(--r-l); }
+  }
 </style>
