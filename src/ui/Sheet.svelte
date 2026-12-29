@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
   import { fade } from 'svelte/transition'
-  import { cubicOut } from 'svelte/easing'
+  import { quartOut } from 'svelte/easing'
   import Icon from './Icon.svelte'
   let { title, calm, clear = false, close, children }: { title: string; clear?: boolean; calm: boolean; close: () => void; children: Snippet } = $props()
   let dialog: HTMLElement
@@ -9,7 +9,8 @@
   const wide = matchMedia('(min-width: 860px)').matches
   $effect(() => {
     const before = document.activeElement as HTMLElement | null
-    dialog.focus()
+    // The panel starts off screen, and focus alone would scroll to it.
+    dialog.focus({ preventScroll: true })
     return () => before?.focus?.()
   })
   /**
@@ -19,8 +20,8 @@
    */
   function slide(_: Element) {
     return ({ direction }: { direction: 'in' | 'out' } = { direction: 'in' }) => ({
-      duration: calm ? 0 : direction === 'in' ? 340 : 230,
-      easing: direction === 'in' ? cubicOut : (n: number) => n * (1.4 - 0.4 * n),
+      duration: calm ? 0 : direction === 'in' ? 460 : 270,
+      easing: direction === 'in' ? quartOut : (n: number) => n * (1.4 - 0.4 * n),
       css: (_t: number, u: number) => `transform: translate${wide ? 'X' : 'Y'}(calc(var(--drag, 0px) * ${1 - u} + (100% + 64px) * ${u}))`,
     })
   }
@@ -66,7 +67,7 @@
 </script>
 
 <div class={['wrap', { clear }]}>
-  <button class="scrim" tabindex="-1" aria-label="Close" onclick={close} transition:fade={{ duration: calm ? 0 : 220 }}></button>
+  <button class="scrim" tabindex="-1" aria-label="Close" onclick={close} transition:fade={{ duration: calm ? 0 : 260 }}></button>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div class={['sheet', { held }]} role="dialog" aria-modal="true" aria-label={title} tabindex="-1" bind:this={dialog} onkeydown={trap}
     style:--drag="{drag}px" transition:slide>
@@ -77,7 +78,7 @@
 </div>
 
 <style>
-  .wrap { position: fixed; inset: 0; z-index: 10; display: grid; align-items: end; justify-items: center; overflow: hidden; }
+  .wrap { position: fixed; inset: 0; z-index: 10; display: grid; align-items: end; justify-items: center; overflow: hidden; overflow: clip; }
   .scrim { position: absolute; inset: 0; border: 0; border-radius: 0; background: rgb(0 0 0 / 0.42); }
   /* Colour choices show on the real board behind the sheet. */
   .clear .scrim { background: none; }

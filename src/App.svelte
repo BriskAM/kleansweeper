@@ -1,13 +1,13 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { fade, fly } from 'svelte/transition'
+  import { fade, fly, scale } from 'svelte/transition'
   import { cubicIn, cubicOut } from 'svelte/easing'
   import { FLAG, Game, HIDDEN, OPEN, type Change } from './core/game'
   import { findHint, type Hint } from './core/hint'
   import type { View } from './render/camera'
   import { attachInput } from './render/input'
   import { centre } from './core/shape'
-  import { Renderer, type Frame } from './render/renderer'
+  import { Renderer } from './render/renderer'
   import { css, THEMES, type Palette } from './render/themes'
   import { makeBoard, warmUp } from './state/generator'
   import { earnAt, hints, price, reward, STARTING_HINTS } from './state/economy'
@@ -30,8 +30,6 @@
   let wallet = $state(STARTING_HINTS)
 
   let screen = $state<'home' | 'game'>('home')
-  let card = $state<HTMLElement>()
-  let lifted = $state(false)
   let sheet = $state<SheetName | null>(null)
 
   let game: Game | null = null
@@ -52,6 +50,8 @@
   let toast = $state('')
   let spoken = $state('')
   let ended = $state(false)
+  /** The mines or flags have appeared, so the result may show. */
+  let result = $state(false)
   let onDaily = $state(false)
   const roll = () => crypto.getRandomValues(new Uint32Array(1))[0]
   /** Decides the shape of the next irregular board, so the menu can show it. */
@@ -147,17 +147,13 @@
     r.camera.comfort = matchMedia('(pointer: coarse)').matches ? (Math.min(innerWidth, innerHeight) >= 700 ? 46 : 38) : 24
   }
   const railQuery = matchMedia('(min-width: 860px), (orientation: landscape) and (max-height: 500px)')
-  const cardFrame = (): Frame => {
-    const b = card!.getBoundingClientRect()
-    return { x: b.x, y: b.y, w: b.width, h: b.height, r: parseFloat(getComputedStyle(card!).borderTopLeftRadius) }
-  }
-
   /** Settings for a new board. An irregular one uses up the shape on the menu, and the next shape is chosen. */
   function nextBoard(): Level {
     if (level.id !== 'irregular') return level
     const l = LEVELS.find((l) => l.id === 'irregular')!
     const out = shaped(l, shapeSeed)
-    shapeSeed = roll()
+    // Not at once: the menu is still fading out and would show the next shape for a moment.
+    setTimeout(() => (shapeSeed = roll()), 400)
     return out
   }
 
@@ -171,7 +167,7 @@
     bought = null
     earned = 0
     newBest = false
-    ended = g.status === 'won' || g.status === 'lost'
+    ended = result = g.status === 'won' || g.status === 'lost'
     focus = null
     insets()
     r.cursor = null
@@ -190,7 +186,6 @@
     const me = ++visit
     history.pushState({ view: 'game' }, '')
     screen = 'game'
-    const at = cardFrame()
     begin(g, m, time)
     // Resume where the player left off, so the card opens straight into that place.
     if (g.status === 'playing') {
@@ -198,8 +193,7 @@
       if (view) r.camera.show(view)
       else if (m.first >= 0) r.camera.show(first)
     }
-    lifted = true
-    const opened = r.setIris(at, true, 0.05)
+    const opened = r.show(true, calm ? 0 : 190)
     if (!mines) return
     // The first dig is part of the board, so the game makes it.
     await opened
@@ -238,21 +232,19 @@
     if (settings.level === 'shared' && !sessions.shared) settings.level = 'easy'
   }
 
-  /** Start again from the end screen. The board closes into one tile and opens as a new one. */
+  /** Start again from the end screen. The old board leaves before the new one arrives. */
   async function again(replay: boolean) {
     const old = game
     if (!old || leaving) return
     if (!replay) leaveShared()
     const me = visit
     const fresh = new Game(replay ? old : nextBoard())
-    const c = r.camera
-    const at = { x: c.x + (old.w * c.s) / 2 - 34, y: c.y + (old.h * c.s) / 2 - 34, w: 68, h: 68, r: 20 }
-    ended = false
-    await r.setIris(at, false, 0.04)
+    ended = result = false
+    await r.show(false)
     if (me !== visit) return
     begin(fresh, replay ? { ...meta, hints: 0, replay: meta.level !== 'daily' || meta.replay } : { level: level.id, mode: settings.mode, hints: 0, replay: false, first: -1 }, 0)
     const { first } = meta
-    await r.setIris(at, true, 0.05)
+    await r.show(true)
     if (!replay || me !== visit || game !== fresh) return
     // A board is only proven fair from its first dig, so a replay starts from the same cell.
     fresh.setMines(old.mineMap!)
@@ -271,11 +263,9 @@
     leaveShared()
     screen = 'home'
     checkDay()
-    await tick()
-    await r.setIris(cardFrame(), false)
+    await r.show(false)
     r.clear()
     game = null
-    lifted = false
     leaving = false
   }
 
@@ -296,7 +286,7 @@
     const s = cam.playSize()
     if (s <= cam.s * 1.15) return
     const at = { x: (cell % game.w) + 0.5, y: Math.floor(cell / game.w) + 0.5 }
-    cam.glide(performance.now(), calm ? 0 : 950, s, at, { x: innerWidth / 2, y: innerHeight / 2 })
+    cam.glide(performance.now(), calm ? 0 : 900, s, at, { x: innerWidth / 2, y: innerHeight / 2 })
     r.wake()
   }
 
@@ -596,6 +586,8 @@
       bar?.setAttribute('content', `rgb(${p.bg.map(Math.round).join(',')})`)
     }
     r.onEnd = insets
+    r.onResult = () => (result = true)
+    r.onTint = (on) => document.documentElement.classList.toggle('tint', on)
     r.onZoom = (z) => (zoomed = z)
     r.announce()
     ready = true
@@ -690,7 +682,7 @@
   }
   const ms = (n: number) => (calm ? 0 : n)
   /** Where the dock goes when it leaves: down on phones, to the side on wide screens. */
-  const away = $derived(rail ? { x: ms(-150) } : { y: ms(90) })
+  const away = $derived(rail ? { x: ms(-24) } : { y: ms(24) })
 </script>
 
 <svelte:window onkeydown={key} />
@@ -698,21 +690,21 @@
 <canvas bind:this={canvas} class={{ live: screen === 'game' }} aria-label="Minesweeper board. Use the arrow keys to move, Space to dig and F to flag."></canvas>
 <div class="sr" aria-live="polite">{spoken}</div>
 
-<Home bind:settings={() => settings, (v) => Object.assign(settings, v)} bind:card {level} {daily} {dailyDone} shuffle={() => (shapeSeed = roll())} {sessions} {wallet} {lifted} {clock} {play} share={shareSaved} away={screen !== 'home'} open={openSheet} />
+<Home bind:settings={() => settings, (v) => Object.assign(settings, v)} {level} {daily} {dailyDone} shuffle={() => (shapeSeed = roll())} {sessions} {wallet} {clock} {play} share={shareSaved} away={screen !== 'home'} open={openSheet} />
 
 {#if screen === 'game'}
-  <header class="bar" transition:fade={{ duration: ms(240) }}>
+  <header class="bar" in:fade={{ duration: ms(260), delay: ms(160) }} out:fade={{ duration: ms(200) }}>
     <button class="tool" onclick={back} aria-label="Pause and go to menu"><Icon name="back" /></button>
     <div class="facts">
       <span class="left"><Glyph kind="flag" id={settings.flag} size={21} /><b>{minesLeft}</b></span>
       <span class="time"><Icon name="clock" size={19} /><b>{clock(seconds)}</b></span>
     </div>
-    {#if roomy && !ended}<button class="tool whole" onclick={whole} aria-label={zoomed ? 'Show the whole board' : 'Zoom back in'}><Icon name={zoomed ? 'fit' : 'plus'} /></button>{/if}
+    {#if roomy && !ended}<button transition:fade={{ duration: ms(200) }} class="tool whole" onclick={whole} aria-label={zoomed ? 'Show the whole board' : 'Zoom back in'}>{#key zoomed}<i transition:scale={{ start: 0.8, duration: ms(200) }}><Icon name={zoomed ? 'fit' : 'plus'} /></i>{/key}</button>{/if}
     <button class="tool look" onclick={() => openSheet('look')} aria-label="Look"><Icon name="look" /></button>
   </header>
 
   {#if !ended}
-    <div class="dock" in:fly|global={{ ...away, duration: ms(340), delay: ms(120), easing: cubicOut }} out:fly|global={{ ...away, duration: ms(170), easing: cubicIn }}>
+    <div class="dock" in:fly|global={{ ...away, duration: ms(320), delay: ms(300), easing: cubicOut }} out:fly|global={{ ...away, duration: ms(220), easing: cubicIn }}>
       <div class="seg modes" role="radiogroup" aria-label="What a tap does" style:--n="2" style:--at={tool === 'dig' ? 0 : 1}>
         <button role="radio" aria-checked={tool === 'dig'} onclick={() => (tool = tool === 'dig' ? 'flag' : 'dig')}><Icon name="dig" size={21} /><span>Dig<small>{tool === 'dig' ? verbs[0] : verbs[1]}</small></span></button>
         <button role="radio" aria-checked={tool === 'flag'} onclick={() => (tool = tool === 'flag' ? 'dig' : 'flag')}><Glyph kind="flag" id={settings.flag} size={22} /><span>Flag<small>{tool === 'flag' ? verbs[0] : verbs[1]}</small></span></button>
@@ -738,8 +730,8 @@
     </div>
   {/if}
 
-  {#if ended}
-    <section class="card end" in:fly|global={{ y: ms(60), duration: ms(360), delay: ms(status === 'won' ? 800 : 750), easing: cubicOut }} out:fly|global={{ y: ms(60), duration: ms(160), easing: cubicIn }}>
+  {#if result}
+    <section class="card end" in:fly|global={{ y: ms(16), duration: ms(360), easing: cubicOut }} out:fly|global={{ y: ms(16), duration: ms(180), easing: cubicIn }}>
       <h1>{status === 'won' ? `Cleared in ${clock(seconds)}` : 'You hit a mine'}</h1>
       {#if newBest || earned}<p>{#if onDaily && daily && daily.streak > 1}<b>{daily.streak} days in a row.</b> {/if}{#if newBest}<b>New best time.</b> {/if}{#if earned}<Icon name="bulb" size={21} /> You earned {hints(earned)}.{/if}</p>{/if}
       <div class="pair">
@@ -824,6 +816,7 @@
   .bar { position: fixed; top: 0; left: 0; right: 0; display: grid; grid-template-columns: var(--h) var(--h) 1fr var(--h) var(--h); align-items: center; padding: calc(var(--safe-top) + 4px) calc(var(--safe-right) + var(--g) - 11px) 4px calc(var(--safe-left) + var(--g) - 11px); background: color-mix(in srgb, var(--bg) 80%, transparent); }
   .bar > * { grid-row: 1; }
   .whole { grid-column: 4; }
+  .whole i { grid-area: 1 / 1; display: grid; }
   .look { grid-column: 5; }
   .facts { grid-column: 3; display: flex; justify-content: center; gap: 22px; font-size: 17px; line-height: 1; }
   .facts span { display: flex; align-items: center; gap: 6px; }

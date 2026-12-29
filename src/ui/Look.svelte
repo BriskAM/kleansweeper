@@ -72,6 +72,7 @@
   .themes { display: grid; grid-template-columns: repeat(6, minmax(0, 48px)); justify-content: space-between; gap: 14px 6px; }
   .swatch { border: 0; padding: 0; justify-items: center; background: none; font-size: 12px; line-height: 1.2; display: grid; gap: 6px; }
   .chip { width: 100%; height: auto; aspect-ratio: 1; border-radius: var(--r-m); transition: box-shadow 200ms; }
+  .b, .t, .n { transition: fill 400ms cubic-bezier(0.3, 0.6, 0.6, 1); }
   .b { fill: var(--b); }
   .t { fill: var(--t); }
   .n { fill: var(--f); font-size: 18px; font-weight: 700; }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { scale } from 'svelte/transition'
   import { amount, hints, reward } from '../state/economy'
   import { LEVELS, maxMines, type Level, type LevelId } from '../state/levels'
   import type { Daily, Sessions, Settings } from '../state/store'
@@ -6,9 +7,8 @@
   import Icon from './Icon.svelte'
 
   export type SheetName = 'look' | 'stats' | 'settings' | 'help'
-  let { settings = $bindable(), card = $bindable(), level, sessions, daily, dailyDone, shuffle, wallet, away, lifted, clock, play, share, open }: {
+  let { settings = $bindable(), level, sessions, daily, dailyDone, shuffle, wallet, away, clock, play, share, open }: {
     settings: Settings
-    card: HTMLElement | undefined
     level: Level
     sessions: Sessions
     daily: Daily | null
@@ -17,8 +17,6 @@
     shuffle: () => void
     wallet: number
     away: boolean
-    /** The card has turned into the board, so the menu must not draw it. */
-    lifted: boolean
     clock: (s: number) => string
     play: (fresh: boolean) => void
     share: () => void
@@ -54,16 +52,32 @@
     return pay ? `Win to earn ${hints(pay)}` : level.id === 'shared' ? 'Someone sent you this one' : 'Too small or too open to earn hints'
   })
 
+  /** What the open card says. A closing card keeps its last words until it has faded. */
+  const now = $derived({ title: `${level.shape ?? `${level.w} by ${level.h}`}, ${level.mines} mines`, about, tiles, w: level.w, h: level.h })
+  const seen: Record<string, typeof now> = $state({})
+  $effect(() => {
+    seen[settings.level] = now
+  })
+
+  const says = (id: LevelId) => (settings.level === id ? now : seen[id])
+
   function select(id: LevelId) {
     settings.level = id
   }
-  // A card that opens low on a small screen would hide its own Play button.
+  // A card that opens low on a small screen would hide its own Play button, so the page moves along as it grows.
+  let main: HTMLElement
   let first = true
   $effect(() => {
     void settings.level
     if (first) return void (first = false)
-    const t = setTimeout(() => card?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 390)
-    return () => clearTimeout(t)
+    const end = performance.now() + 460
+    let raf = requestAnimationFrame(function follow() {
+      const b = main.querySelector('.on')!.getBoundingClientRect()
+      const over = Math.min(b.bottom + 16 - main.clientHeight, b.top - 16)
+      if (over > 0) main.scrollTop += over
+      if (performance.now() < end) raf = requestAnimationFrame(follow)
+    })
+    return () => cancelAnimationFrame(raf)
   })
   function custom(field: 'w' | 'h' | 'mines', v: number) {
     const c = { ...settings.custom, [field]: v }
@@ -77,7 +91,7 @@
   const links: [SheetName, string][] = [['look', 'Look'], ['stats', 'Stats'], ['settings', 'Settings'], ['help', 'Help']]
 </script>
 
-<main class={{ away, lifted }} inert={away}>
+<main class={{ away }} bind:this={main} inert={away}>
   <div class="page">
     <header>
       <h1>Klean<br />Sweeper</h1>
@@ -89,15 +103,15 @@
     <div class="levels">
       {#each rows as l (l.id)}
         <section class={['level', { on: settings.level === l.id }]}>
-          {#if settings.level === l.id}<div class="face" bind:this={card}></div>{/if}
+          <div class="face"></div>
           <button class="head" onclick={() => select(l.id)} aria-expanded={settings.level === l.id}>
             <span class="name">{l.name}</span>
             <span class="side">{#if sessions[l.id]}<Icon name="pause" size={18} />{clock(sessions[l.id]!.seconds)}{:else}{side(l)}{/if}</span>
           </button>
-          <span class="art">{#if settings.level === l.id && tiles}<svg width="100%" height="100%" viewBox="0 0 {level.w} {level.h}" aria-hidden="true"><path d={tiles} fill="currentColor" /></svg>{:else}<Glyph kind="mine" id={settings.mine} size="100%" />{/if}</span>
+          <span class="art">{#if says(l.id)?.tiles}{#key says(l.id)!.tiles}<svg in:scale={{ start: 0.9, duration: 220 }} width="100%" height="100%" viewBox="0 0 {says(l.id)!.w} {says(l.id)!.h}" aria-hidden="true"><path d={says(l.id)!.tiles} fill="currentColor" /></svg>{/key}{:else}<Glyph kind="mine" id={settings.mine} size="100%" />{/if}</span>
           <div class="fold" inert={settings.level !== l.id}>
             <div class="inner">
-              <p>{#if settings.level === l.id}{level.shape ?? `${level.w} by ${level.h}`}, {level.mines} mines<br />{about}{/if}</p>
+              <p>{says(l.id)?.title}<br />{says(l.id)?.about}</p>
               {#if l.id === 'custom'}
                 <div class="sliders">
                   {#each [['w', 'Width', 6, 40], ['h', 'Height', 6, 40], ['mines', 'Mines', 4, maxMines(settings.custom.w, settings.custom.h)]] as const as [f, name, min, max]}
@@ -138,36 +152,32 @@
   h1 { margin: 0; font-size: 28px; line-height: 0.98; font-weight: 750; letter-spacing: -0.03em; text-box: trim-both cap alphabetic; }
   .wallet { display: flex; align-items: center; gap: 6px; height: var(--h); padding: 0 var(--pad); margin-right: 0; border: 0; background: none; border-radius: var(--r-m); font-size: 16px; }
 
-  /* Everything but the chosen card fades. The card itself becomes the board. */
-  header, footer, .level:not(.on), .on > .head { transition: opacity 240ms 150ms, transform 360ms 150ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-  .away header, .away footer, .away .level { transition: opacity 130ms, transform 200ms; }
-  .away .level > .head, .away .level > .fold, .away .level > .art { transition: opacity 110ms; }
-  .away header, .away footer, .away .level:not(.on) { transform: scale(0.97); }
-  .away header, .away footer, .away .level:not(.on), .away .on > .head, .away .on > .fold, .away .on > .art { opacity: 0; }
-  .lifted .face { visibility: hidden; }
+  /* The menu is gone before the board arrives, and comes back once the board has left. */
+  .page { transition: opacity 300ms 190ms cubic-bezier(0.2, 0.6, 0.3, 1), transform 420ms 190ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s; }
+  .away .page { opacity: 0; transform: scale(0.98); visibility: hidden; transition: opacity 180ms, transform 200ms ease-in, visibility 0s 200ms; }
 
   .levels { display: flex; flex-direction: column; gap: 2px; }
   /* A plain list. Only the chosen level is a card, so only one thing asks for attention. */
-  .level { position: relative; border-radius: var(--r-l); transition: margin var(--ease); }
+  .level { position: relative; border-radius: var(--r-l); transition: margin var(--ease), color 50ms 90ms; }
   .level.on { color: var(--on-tile); margin: 6px 0; }
   .level.on:first-child { margin-top: 0; }
-  .face { scroll-margin: 16px; position: absolute; inset: 0; border-radius: var(--r-l); background: var(--tile); }
+  .face { position: absolute; inset: 0; border-radius: var(--r-l); background: var(--tile); opacity: 0; transition: opacity 240ms; }
+  .on > .face { opacity: 1; transition-duration: 160ms; }
   .head { position: relative; width: 100%; height: 46px; border: 0; background: none; padding: 0 var(--pad); display: flex; justify-content: space-between; align-items: center; text-align: left; border-radius: var(--r-l); transition: height var(--ease); }
   .on .head { height: 56px; }
   .name { font-size: 16px; font-weight: 600; line-height: 1; transition: font-size var(--ease); }
   .on .name { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin-left: -0.04em; }
   .side { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--soft); }
   .on .side { visibility: hidden; }
-  .fold { position: relative; display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--ease), opacity 240ms 150ms; }
+  .fold { position: relative; display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--ease); }
   .on .fold { grid-template-rows: 1fr; }
-  .inner { overflow: hidden; min-height: 0; padding: 0 var(--pad); visibility: hidden; transition: visibility 0s 300ms; }
-  .on .inner { visibility: visible; transition: none; }
+  .inner { overflow: hidden; min-height: 0; padding: 0 var(--pad); visibility: hidden; opacity: 0; transition: opacity 90ms, visibility 0s 100ms; }
+  /* The text arrives once there is room for it, so no line is cut in half. */
+  .on .inner { visibility: visible; opacity: 1; transition: opacity 240ms 110ms, visibility 0s; }
   .inner p { margin: 0 0 var(--pad); line-height: 1.45; }
-  .art { position: absolute; top: 12px; right: 12px; width: 84px; height: 84px; opacity: 0; transform: rotate(-60deg) scale(0.4); transition: transform var(--spring), opacity 240ms 150ms; pointer-events: none; }
-  .on .art { opacity: 0.22; transform: none; }
-  /* A card that closes drops its parts at once, so nothing hangs over the next one. */
-  .level:not(.on) .go, .level:not(.on) .art { opacity: 0; transition: opacity 90ms; }
-  .go { transition: opacity 200ms 80ms; display: flex; gap: 8px; padding-bottom: var(--pad); }
+  .art { position: absolute; top: 12px; right: 12px; width: 84px; height: 84px; opacity: 0; transform: rotate(-60deg) scale(0.4); transition: transform 300ms, opacity 90ms; pointer-events: none; }
+  .on .art { opacity: 0.22; transform: none; transition: transform var(--spring), opacity 240ms 110ms; }
+  .go { display: flex; gap: 8px; padding-bottom: var(--pad); }
   .go button { height: var(--h); border: 0; border-radius: var(--r-m); font-weight: 600; padding: 0 16px; transition: transform var(--spring); }
   .go button:active { transform: scale(0.96); }
   .main { flex: 1; background: var(--on-tile); color: var(--tile); }

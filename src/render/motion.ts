@@ -2,12 +2,12 @@ export const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 export const outCubic = (t: number) => 1 - (1 - t) ** 3
 export const inCubic = (t: number) => t * t * t
-export const inOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
-/** For the camera: a soft start, the most speed early, and a long landing. No sudden change of force at either end. */
-export const glide = (t: number) => {
-  const u = 1 - (1 - t) ** 1.7
-  return u * u * u * (u * (u * 6 - 15) + 10)
-}
+/**
+ * For the camera: a critically damped spring. It leaves softly, is quick early and then
+ * slows down for the whole second half, so there is no moment where it stops.
+ */
+const pull = (t: number) => 1 - (1 + 7.2 * t) * Math.exp(-7.2 * t)
+export const glide = (t: number) => pull(t) / pull(1)
 export const outBack = (t: number) => 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2
 
 /** One spring per cell. Only the moving ones cost anything. */

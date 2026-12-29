@@ -1,3 +1,5 @@
+import { clamp } from './motion'
+
 export type RGB = [number, number, number]
 
 export interface Colours { bg: string; tile: string; fg: string }
@@ -60,7 +62,12 @@ export function palette(t: Colours): Palette {
   }
 }
 
-export const blend = (a: Palette, b: Palette, t: number): Palette => ({
-  bg: mix(a.bg, b.bg, t), tile: mix(a.tile, b.tile, t), fg: mix(a.fg, b.fg, t),
-  flag: mix(a.flag, b.flag, t), danger: mix(a.danger, b.danger, t), onTile: mix(a.onTile, b.onTile, t), dark: t < 0.5 ? a.dark : b.dark,
-})
+export function blend(a: Palette, b: Palette, t: number): Palette {
+  // From dark to light, text and background would meet at the same grey. Text swaps quickly at that moment.
+  const flip = a.dark !== b.dark
+  const u = flip ? clamp((t - 0.4) / 0.2, 0, 1) : t
+  return {
+  bg: mix(a.bg, b.bg, t), tile: mix(a.tile, b.tile, t), fg: mix(a.fg, b.fg, u),
+  flag: mix(a.flag, b.flag, t), danger: mix(a.danger, b.danger, t), onTile: mix(a.onTile, b.onTile, u), dark: t < 0.5 ? a.dark : b.dark,
+  }
+}

@@ -103,7 +103,7 @@ test('leaving quickly, at any moment, always gets back to a working menu', async
     await page.getByLabel('Pause and go to menu').click()
     await page.waitForFunction(() => !(window as any).ks.game())
     await expect(page.getByLabel('Pause and go to menu')).toHaveCount(0)
-    await expect(page.locator('.face')).toBeVisible()
+    await expect(page.locator('.on > .face')).toBeVisible()
   }
 })
 
@@ -281,7 +281,11 @@ test('a panel leaves the screen completely before it is removed', async ({ page 
   await page.goto('/')
   for (const name of ['Look', 'Stats', 'Settings', 'Help']) {
     await page.getByRole('button', { name, exact: true }).click()
-    await page.waitForTimeout(450)
+    // Fully open first: at its place, with nothing moving.
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.sheet')
+      return el && Math.abs(el.getBoundingClientRect().bottom - innerHeight) < 1 && !el.getAnimations().some((a) => a.playState === 'running')
+    })
     // Stop the closing animation just before its end and look where the panel is.
     const top = await page.evaluate(async () => {
       const sheet = document.querySelector('.sheet')!

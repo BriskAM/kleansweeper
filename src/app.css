@@ -27,6 +27,8 @@
 }
 :root.calm { --ease: 0ms; --spring: 0ms; }
 :root.calm * { transition-duration: 0ms !important; transition-delay: 0ms !important; }
+/* The page changes colour on every frame of a theme change. A fade on top of that would trail behind. */
+:root.tint :is(button, input, .level, .chip), :root.tint input::before { transition-property: transform !important; }
 * { -webkit-tap-highlight-color: transparent; }
 html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; background: var(--bg); }
 body {

@@ -1,7 +1,7 @@
 import { FLAG, HIDDEN, OPEN, type Change, type Game } from '../core/game'
 import type { Hint } from '../core/hint'
 import { Camera } from './camera'
-import { clamp, inCubic, inOut, lerp, outBack, outCubic, Springs } from './motion'
+import { clamp, inCubic, lerp, outBack, outCubic, Springs } from './motion'
 import { FLAGS, MINES, pick } from './marks'
 import { blend, css, mix, numberColors, palette, type Colours, type Palette } from './themes'
 
@@ -14,8 +14,9 @@ const INSET = 0.07
 
 const FONT = '"Figtree Variable", system-ui, sans-serif'
 
-/** A rounded rectangle on screen that the board can grow out of. */
-export interface Frame { x: number; y: number; w: number; h: number; r: number }
+/** The board fades and grows in once the menu is nearly gone, and fades out before it returns. */
+const SHOW_MS = 520
+const HIDE_MS = 220
 
 export class Renderer {
   readonly camera = new Camera(1, 1)
@@ -35,6 +36,10 @@ export class Renderer {
   onTheme: (p: Palette) => void = () => {}
   /** Called once when a finished board is about to move into view, to make room for the result. */
   onEnd: () => void = () => {}
+  /** Called once when the last mines or flags are appearing, so the result can be shown. */
+  onResult: () => void = () => {}
+  /** Called when a theme change starts and ends. */
+  onTint: (on: boolean) => void = () => {}
   /** Called when the board starts or stops being larger than the screen shows. */
   onZoom: (zoomed: boolean) => void = () => {}
   private zoomed = false
@@ -47,8 +52,8 @@ export class Renderer {
   private last = 0
   private pal: Palette
   private theme: { from: Palette; to: Palette; t0: number } | null = null
-  /** `v` runs from 0 (the card) to 1 (the board) on a spring. `at` drifts to `goal` if the card changes midway. */
-  private iris: { at: Frame; goal: Frame; v: number; speed: number; to: number; near: number; done: () => void } | null = null
+  /** The board arriving or leaving. `a` is how visible it is, `k` its scale. It can turn around midway. */
+  private stage: { open: boolean; time: number; a: number; k: number; a0: number; k0: number; done: () => void } | null = null
 
   private openAt = new Float64Array(0)
   private mineAt = new Float64Array(0)
@@ -66,7 +71,7 @@ export class Renderer {
   private hovered: number | null = null
   /** Tiles the game flags by itself on a win. They keep the tile colour, so the win never looks greyed out. */
   private late = new Uint8Array(0)
-  private win: { at: number; origin: number } | null = null
+  private win: { at: number; origin: number; step: number } | null = null
   private blast: { at: number; origin: number } | null = null
   private hint: { data: Hint; stage: number; at: number } | null = null
   private prompt = 0
@@ -118,7 +123,7 @@ export class Renderer {
       if (game.status === 'lost' && game.isMine(i)) this.mineAt[i] = -1e9
       if (this.satisfied(i)) this.dim.jump(i, 1)
     }
-    if (game.status === 'won') this.win = { at: -1e9, origin: 0 }
+    if (game.status === 'won') this.win = { at: -1e9, origin: 0, step: 0 }
     if (game.status === 'lost') this.blast = { at: -1e9, origin: game.exploded ?? 0 }
     this.camera.w = game.w
     this.camera.h = game.h
@@ -146,30 +151,33 @@ export class Renderer {
   setTheme(t: Colours) {
     this.theme = { from: this.pal, to: palette(t), t0: performance.now() }
     this.onTheme(this.theme.to)
+    this.onTint(true)
     this.wake()
   }
 
   /**
-   * Grow the board out of a menu card, or shrink it back into one. It can be reversed midway
-   * and keeps its speed. The promise resolves once it is within `near` of the end.
+   * Bring the board in after `wait` ms, or take it away. The promise resolves once an arriving
+   * board is close to its place, or a leaving one is gone.
    */
-  setIris(goal: Frame, open: boolean, near = 0.002): Promise<void> {
-    const old = this.iris
+  show(open: boolean, wait = 0): Promise<void> {
+    const old = this.stage
     old?.done()
     return new Promise((done) => {
-      this.iris = { at: old?.at ?? goal, goal, v: old?.v ?? (open ? 0 : 1), speed: old?.speed ?? 0, to: open ? 1 : 0, near, done }
+      const a = old?.a ?? (open ? 0 : 1), k = old?.k ?? (open ? 0.9 : 1)
+      this.stage = { open, time: -wait, a, k, a0: a, k0: k, done }
       this.wake()
     })
   }
 
   /** True while the board is still far from its place, so a tap could hit the wrong cell. */
   get unfolding() {
-    return this.iris !== null && this.iris.v < 0.93
+    return this.stage !== null && (!this.stage.open || this.stage.k < 0.985)
   }
 
   clear() {
     this.game = null
-    this.iris = null
+    this.stage = null
+    this.later = []
     this.wake()
   }
 
@@ -215,39 +223,46 @@ export class Renderer {
     return flags === g.adj[i]
   }
 
+  /** Time between neighbours in a wave that crosses the whole board, so big boards do not take longer. */
+  private pace(origin: number, step: number, longest: number) {
+    const { w, h } = this.game!
+    const far = Math.max(...[0, w - 1, (h - 1) * w, h * w - 1].map((i) => this.gap(i, origin)), 1)
+    return { step: Math.min(step, longest / far), far }
+  }
+
   private explode(origin: number, now: number) {
     const g = this.game!
     this.blast = { at: now, origin }
+    const { step, far } = this.pace(origin, 42, 800)
     for (let i = 0; i < g.size; i++) {
       if (!g.isMine(i) && g.state[i] !== FLAG) continue
-      this.mineAt[i] = now + (this.calm || i === origin ? 0 : 220 + this.gap(i, origin) * 42)
+      this.mineAt[i] = now + (this.calm || i === origin ? 0 : 240 + this.gap(i, origin) * step)
       this.keepBusy(this.mineAt[i] + 420)
     }
-    this.finale(160, 1350)
+    this.finale(220, 1000, Math.max(1000, 240 + far * step + 200))
   }
 
   private celebrate(origin: number, now: number) {
     const g = this.game!
-    const start = now + (this.calm ? 0 : 420)
-    this.win = { at: start, origin }
-    let far = 0
+    const start = this.calm ? 0 : 420
+    const { step, far } = this.pace(origin, 34, 700)
+    this.win = { at: now + start, origin, step }
     for (let i = 0; i < g.size; i++) {
-      const d = this.gap(i, origin)
-      far = Math.max(far, d)
       if (g.state[i] === HIDDEN) this.late[i] = 1
-      if (g.state[i] !== OPEN) this.after(this.calm ? 0 : 420 + d * 34, () => this.flag.go(i, 1))
+      if (g.state[i] !== OPEN) this.after(this.calm ? 0 : start + this.gap(i, origin) * step, () => this.flag.go(i, 1))
     }
-    this.keepBusy(start + far * 34 + 700)
-    this.finale(320, 1300)
+    this.keepBusy(now + start + far * step + 700)
+    this.finale(280, 1000, Math.max(1000, start + far * step + 300))
   }
 
-  /** Show the whole board in one long move that overlaps the mines or flags appearing. */
-  private finale(wait: number, ms: number) {
+  /** Show the whole board in one long move while the mines or flags appear. The result waits for both. */
+  private finale(wait: number, ms: number, result: number) {
     this.after(this.calm ? 0 : wait, () => {
       this.onEnd()
       this.camera.glideFit(performance.now(), this.calm ? 0 : ms)
       this.wake()
     })
+    this.after(this.calm ? 0 : result, () => this.onResult())
   }
 
   // ---------- feedback ----------
@@ -329,7 +344,7 @@ export class Renderer {
     const springs = [this.flag, this.press, this.hover, this.dim]
     for (const s of springs) s.step(dt)
     let busy = this.camera.step(now, dt)
-    this.still = !busy && !this.camera.held && !this.iris
+    this.still = !busy && !this.camera.held && !this.stage
 
     if (this.game && this.game.status !== 'ready' && this.prompt > 0) this.prompt = Math.max(0, this.prompt - dt * 6)
     if (this.round !== this.roundTo) {
@@ -338,32 +353,27 @@ export class Renderer {
       busy = true
     }
     if (this.theme) {
-      const t = clamp((now - this.theme.t0) / (this.calm ? 1 : 420), 0, 1)
-      this.pal = blend(this.theme.from, this.theme.to, inOut(t))
+      const t = clamp((now - this.theme.t0) / (this.calm ? 1 : 400), 0, 1)
+      this.pal = blend(this.theme.from, this.theme.to, 1 - (1 - t) ** 2)
       this.onPalette(this.pal)
-      if (t >= 1) this.theme = null
+      if (t >= 1) {
+        this.theme = null
+        this.onTint(false)
+      }
       busy = true
     }
-    const iris = this.iris
-    if (iris) {
-      // A critically damped spring, solved exactly: quick to answer, soft to land, no overshoot.
-      const w = iris.to ? 12.5 : 15
-      const off = iris.v - iris.to
-      const push = iris.speed + w * off
-      // Exact for any step, so on a slow phone it still ends on time.
-      const step = Math.min(passed, 0.2)
-      const fall = Math.exp(-w * step)
-      const end = this.calm || (Math.abs(off) < 0.002 && Math.abs(iris.speed) < 0.05)
-      iris.v = end ? iris.to : iris.to + (off + push * step) * fall
-      iris.speed = end ? 0 : (iris.speed - w * push * step) * fall
-      const pull = end ? 1 : 1 - Math.exp(-step * 18)
-      const { at, goal } = iris
-      const go = (k: keyof Frame) => lerp(at[k], goal[k], pull)
-      iris.at = { x: go('x'), y: go('y'), w: go('w'), h: go('h'), r: go('r') }
-      if (end && iris.to === 1) this.iris = null
-      if (end || Math.abs(iris.v - iris.to) <= iris.near) iris.done()
+    const stage = this.stage
+    if (stage) {
+      // Real time, so on a slow phone it still ends on schedule.
+      stage.time += Math.min(passed, 0.2) * 1000
+      const ms = stage.open ? SHOW_MS : HIDE_MS
+      const t = this.calm ? 1 : clamp(stage.time / ms, 0, 1)
+      stage.a = lerp(stage.a0, stage.open ? 1 : 0, stage.open ? clamp(t * 2, 0, 1) : t)
+      stage.k = lerp(stage.k0, stage.open ? 1 : 0.97, stage.open ? 1 - (1 - t) ** 4 : t * t)
+      if (t >= (stage.open ? 0.7 : 1)) stage.done()
+      if (t >= 1 && stage.open) this.stage = null
       // The open board needs one more frame, to settle on whole pixels.
-      busy ||= !end || iris.to === 1
+      busy ||= t < 1 || stage.open
     }
     const zoomed = this.game !== null && this.camera.s > this.camera.fitSize() * 1.08
     if (zoomed !== this.zoomed) this.onZoom((this.zoomed = zoomed))
@@ -384,48 +394,24 @@ export class Renderer {
     ctx.fillRect(0, 0, cam.vw, cam.vh)
     if (!g) return
 
-    ctx.save()
     const { x, y, s } = cam
-    let veil = 0
-    if (this.iris) {
-      const { at, v } = this.iris
-      // The part of the board that is on screen. A zoomed board reaches far outside,
-      // and moving those edges would look like nothing happens. The margin hides the corners.
-      const l = Math.max(x, -40), t = Math.max(y, -40)
-      const w = Math.min(x + g.w * s, cam.vw + 40) - l, h = Math.min(y + g.h * s, cam.vh + 40) - t
-      const fx = lerp(at.x, l, v), fy = lerp(at.y, t, v), fw = lerp(at.w, w, v), fh = lerp(at.h, h, v)
-      ctx.beginPath()
-      ctx.roundRect(fx, fy, fw, fh, lerp(at.r, s * this.round, v))
-      ctx.clip()
-      // The board itself grows and shrinks with its frame.
-      const k = Math.max(fw / w, fh / h)
-      cam.s = s * k
-      cam.x = fx + fw / 2 + (x - l - w / 2) * k
-      cam.y = fy + fh / 2 + (y - t - h / 2) * k
-      veil = 1 - clamp((v - 0.15) / 0.55, 0, 1)
-      if (veil > 0) {
-        ctx.fillStyle = css(pal.tile)
-        ctx.fillRect(0, 0, cam.vw, cam.vh)
-      }
-    }
-    if (veil < 1) {
-      if (veil > 0) {
-        ctx.fillStyle = css(pal.bg)
-        ctx.fillRect(0, 0, cam.vw, cam.vh)
-      }
-      this.board(now, g)
-      if (veil > 0) {
-        ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
-        ctx.globalAlpha = veil
-        ctx.fillStyle = css(pal.tile)
-        ctx.fillRect(0, 0, cam.vw, cam.vh)
-        ctx.globalAlpha = 1
-      }
-    }
+    const { a, k } = this.stage ?? { a: 1, k: 1 }
+    if (a <= 0) return
+    const m = cam.middle
+    cam.s = s * k
+    cam.x = m.x + (x - m.x) * k
+    cam.y = m.y + (y - m.y) * k
+    this.board(now, g)
     cam.x = x
     cam.y = y
     cam.s = s
-    ctx.restore()
+    if (a >= 1) return
+    // Covering the board with the background costs less than drawing it see-through.
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
+    ctx.globalAlpha = 1 - a
+    ctx.fillStyle = css(pal.bg)
+    ctx.fillRect(0, 0, cam.vw, cam.vh)
+    ctx.globalAlpha = 1
   }
 
   private board(now: number, g: Game) {
@@ -434,16 +420,8 @@ export class Renderer {
     // At rest every tile edge sits on a whole device pixel, so edges are crisp and even.
     // While moving, exact positions are smoother.
     const snap = this.still ? (v: number) => Math.round(v * this.dpr) / this.dpr : (v: number) => v
-    let ox = cam.x
-    let oy = cam.y
-    if (this.blast && !this.calm) {
-      const t = (now - this.blast.at) / 420
-      if (t >= 0 && t < 1) {
-        const a = (1 - t) ** 2 * 7
-        ox += Math.sin(t * 38) * a
-        oy += Math.cos(t * 31) * a * 0.6
-      }
-    }
+    const ox = cam.x
+    const oy = cam.y
     const X = (x: number) => snap(ox + x * s)
     const Y = (y: number) => snap(oy + y * s)
     const { w, h } = g
@@ -594,7 +572,7 @@ export class Renderer {
 
   private wave(now: number, i: number): number {
     if (!this.win) return 0
-    return clamp((now - this.win.at - this.gap(i, this.win.origin) * 34) / 520, 0, 1)
+    return clamp((now - this.win.at - this.gap(i, this.win.origin) * this.win.step) / 520, 0, 1)
   }
 
   private flags(now: number, g: Game, ox: number, oy: number, x0: number, y0: number, x1: number, y1: number, X: (x: number) => number, Y: (y: number) => number) {
@@ -797,7 +775,7 @@ export class Renderer {
 
   private tapPrompt(g: Game, ox: number, oy: number) {
     const { ctx, pal, camera: { s } } = this
-    ctx.globalAlpha = this.prompt * (this.iris ? clamp((this.iris.v - 0.8) * 5, 0, 1) : 1)
+    ctx.globalAlpha = this.prompt * (this.stage ? clamp((this.stage.time - 260) / 260, 0, 1) : 1)
     ctx.fillStyle = css(pal.onTile)
     ctx.font = `650 20px ${FONT}`
     ctx.textAlign = 'center'
