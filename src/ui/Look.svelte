@@ -60,7 +60,7 @@
   <h3>{title}</h3>
   <div class="marks" role="radiogroup" aria-label="{title} shape">
     {#each list as m (m.id)}
-      <button role="radio" aria-checked={settings[kind] === m.id} aria-label={m.name} title={m.name} onclick={() => (settings[kind] = m.id)}><Glyph {kind} id={m.id} size={30} /></button>
+      <button role="radio" aria-checked={settings[kind] === m.id} aria-label={m.name} title={m.name} onclick={() => (settings[kind] = m.id)}><Glyph {kind} id={m.id} size={26} /></button>
     {/each}
   </div>
 {/each}
@@ -69,19 +69,20 @@
 <label class="row"><span><b>Coloured numbers</b><small>Give each number its own colour.</small></span><input type="checkbox" role="switch" bind:checked={settings.colourNumbers} /></label>
 
 <style>
-  .themes { display: grid; grid-template-columns: repeat(auto-fill, 64px); justify-content: space-between; gap: 16px 12px; }
-  .swatch { border: 0; padding: 0; background: none; font-size: 14px; line-height: 1.2; display: grid; justify-items: center; gap: 8px; }
-  .chip { width: 64px; height: 64px; border-radius: var(--r-m); transition: box-shadow 200ms; }
+  .themes { display: grid; grid-template-columns: repeat(6, minmax(0, 48px)); justify-content: space-between; gap: 14px 6px; }
+  .swatch { border: 0; padding: 0; justify-items: center; background: none; font-size: 12px; line-height: 1.2; display: grid; gap: 6px; }
+  .chip { width: 100%; height: auto; aspect-ratio: 1; border-radius: var(--r-m); transition: box-shadow 200ms; }
   .b { fill: var(--b); }
   .t { fill: var(--t); }
   .n { fill: var(--f); font-size: 18px; font-weight: 700; }
-  .swatch[aria-pressed='true'] { font-weight: 700; }
-  .swatch[aria-pressed='true'] .chip { box-shadow: 0 0 0 3px var(--raise), 0 0 0 6px var(--fg); }
+  .swatch[aria-pressed='true'] { font-weight: 600; }
+  .swatch[aria-pressed='true'] .chip { box-shadow: 0 0 0 2px var(--raise), 0 0 0 4px var(--fg); }
   .own { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 20px 0 12px; }
   .own label { display: grid; gap: 6px; font-size: 14px; text-align: center; cursor: pointer; }
   .own input { width: 100%; height: var(--h); padding: 0; border: 0; background: none; cursor: pointer; }
   .own input::-webkit-color-swatch-wrapper { padding: 0; }
   .own input::-webkit-color-swatch { border: 1.5px solid var(--line); border-radius: var(--r-m); }
+  .marks + :global(.row) { margin-top: 14px; }
   .marks { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
   .marks button { height: var(--h); width: 100%; padding: 0; border: 0; background: var(--raise-2); border-radius: var(--r-m); display: grid; place-items: center; transition: background 200ms, color 200ms, transform var(--spring); }
   .marks button:active { transform: scale(0.88); }

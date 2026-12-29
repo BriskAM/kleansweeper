@@ -275,3 +275,50 @@ test('a paused game opens again exactly where the player was looking', async ({ 
   const after = await view()
   for (const k of ['x', 'y', 's'] as const) expect(Math.abs(after[k] - before[k])).toBeLessThan(0.1)
 })
+
+test('a panel leaves the screen completely before it is removed', async ({ page }) => {
+  await page.setViewportSize({ width: 412, height: 915 })
+  await page.goto('/')
+  for (const name of ['Look', 'Stats', 'Settings', 'Help']) {
+    await page.getByRole('button', { name, exact: true }).click()
+    await page.waitForTimeout(450)
+    // Stop the closing animation just before its end and look where the panel is.
+    const top = await page.evaluate(async () => {
+      const sheet = document.querySelector('.sheet')!
+      history.back()
+      for (;;) {
+        const a = sheet.getAnimations().find((a) => !(a instanceof CSSTransition) && a.playState === 'running')
+        if (a) {
+          a.pause()
+          a.currentTime = Number(a.effect!.getComputedTiming().endTime) - 0.01
+          const y = sheet.getBoundingClientRect().top
+          a.play()
+          return y
+        }
+        await new Promise(requestAnimationFrame)
+      }
+    })
+    // The shadow reaches 32 px above the panel, so that has to be gone too.
+    expect(top).toBeGreaterThan(915 + 32)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  }
+})
+
+test('a panel can be swiped down, and springs back after a short pull', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.waitForTimeout(450)
+  const pull = async (by: number) => {
+    const b = (await page.locator('.sheet h2').boundingBox())!
+    await page.mouse.move(b.x + 10, b.y + 10)
+    await page.mouse.down()
+    await page.mouse.move(b.x + 10, b.y + 10 + by, { steps: 8 })
+    await page.waitForTimeout(120)
+    await page.mouse.up()
+  }
+  await pull(40)
+  await page.waitForTimeout(400)
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await pull(330)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})

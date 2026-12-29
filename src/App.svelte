@@ -121,8 +121,8 @@
     const safe = (side: string) => parseFloat(css.getPropertyValue(`--safe-${side}`)) || 0
     const rail = railQuery.matches
     r.camera.insets = {
-      top: safe('top') + (rail ? 16 : 64), bottom: safe('bottom') + (ended ? 224 : hint ? (rail ? 184 : 264) : rail ? 16 : 104),
-      left: safe('left') + (rail ? 164 : 16), right: safe('right') + 16,
+      top: safe('top') + (rail ? 16 : 60), bottom: safe('bottom') + (ended ? 200 : hint ? (rail ? 168 : 236) : rail ? 16 : 92),
+      left: safe('left') + (rail ? 156 : 16), right: safe('right') + 16,
     }
     // A mouse can hit much smaller cells than a finger.
     r.camera.comfort = matchMedia('(pointer: coarse)').matches ? (Math.min(innerWidth, innerHeight) >= 700 ? 46 : 38) : 24
@@ -610,8 +610,8 @@
   <header class="bar" transition:fade={{ duration: ms(240) }}>
     <button class="tool" onclick={back} aria-label="Pause and go to menu"><Icon name="back" /></button>
     <div class="facts">
-      <span class="left"><Glyph kind="flag" id={settings.flag} size={24} /><b>{minesLeft}</b></span>
-      <span class="time"><Icon name="clock" size={24} /><b>{clock(seconds)}</b></span>
+      <span class="left"><Glyph kind="flag" id={settings.flag} size={21} /><b>{minesLeft}</b></span>
+      <span class="time"><Icon name="clock" size={19} /><b>{clock(seconds)}</b></span>
     </div>
     <button class="tool" onclick={() => openSheet('look')} aria-label="Look"><Icon name="look" /></button>
   </header>
@@ -619,10 +619,10 @@
   {#if !ended}
     <div class="dock" transition:fly={{ y: ms(railQuery.matches ? 0 : 100), x: ms(railQuery.matches ? -110 : 0), duration: ms(380), easing: cubicOut }}>
       <div class="seg modes" role="radiogroup" aria-label="What a tap does" style:--n="2" style:--at={tool === 'dig' ? 0 : 1}>
-        <button role="radio" aria-checked={tool === 'dig'} onclick={() => (tool = tool === 'dig' ? 'flag' : 'dig')}><Icon name="dig" size={24} /><span>Dig<small>{tool === 'dig' ? verbs[0] : verbs[1]}</small></span></button>
-        <button role="radio" aria-checked={tool === 'flag'} onclick={() => (tool = tool === 'flag' ? 'dig' : 'flag')}><Glyph kind="flag" id={settings.flag} size={24} /><span>Flag<small>{tool === 'flag' ? verbs[0] : verbs[1]}</small></span></button>
+        <button role="radio" aria-checked={tool === 'dig'} onclick={() => (tool = tool === 'dig' ? 'flag' : 'dig')}><Icon name="dig" size={21} /><span>Dig<small>{tool === 'dig' ? verbs[0] : verbs[1]}</small></span></button>
+        <button role="radio" aria-checked={tool === 'flag'} onclick={() => (tool = tool === 'flag' ? 'dig' : 'flag')}><Glyph kind="flag" id={settings.flag} size={22} /><span>Flag<small>{tool === 'flag' ? verbs[0] : verbs[1]}</small></span></button>
       </div>
-      <button class="ask" onclick={askHint} disabled={status !== 'playing'} aria-label={settings.freeHints ? 'Hint' : `Hint. You have ${hints(wallet)}`}><Icon name="bulb" size={24} /><b>{settings.freeHints ? '∞' : wallet / 10}</b></button>
+      <button class="ask" onclick={askHint} disabled={status !== 'playing'} aria-label={settings.freeHints ? 'Hint' : `Hint. You have ${hints(wallet)}`}><Icon name="bulb" size={20} /><b>{settings.freeHints ? '∞' : wallet / 10}</b></button>
       <div class="zoom">
         <button class="tool" onclick={() => zoom(1.3)} aria-label="Zoom in"><Icon name="plus" /></button>
         <button class="tool" onclick={() => zoom(1 / 1.3)} aria-label="Zoom out"><Icon name="minus" /></button>
@@ -722,42 +722,42 @@
   canvas:not(.live) { pointer-events: none; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-  /* Buttons are 48 wide with a 24 icon, so pulling them out by 12 puts the icon on the gutter. */
-  .bar { position: fixed; top: 0; left: 0; right: 0; display: grid; grid-template-columns: var(--h) 1fr var(--h); align-items: center; padding: calc(var(--safe-top) + 4px) calc(var(--safe-right) + var(--g) - 12px) 4px calc(var(--safe-left) + var(--g) - 12px); background: var(--bg); }
-  .facts { display: flex; justify-content: center; gap: 24px; font-size: 20px; line-height: 1; }
-  .facts span { display: flex; align-items: center; gap: 8px; }
+  /* Buttons are 44 wide with a 22 icon, so pulling them out by 11 puts the icon on the gutter. */
+  .bar { position: fixed; top: 0; left: 0; right: 0; display: grid; grid-template-columns: var(--h) 1fr var(--h); align-items: center; padding: calc(var(--safe-top) + 4px) calc(var(--safe-right) + var(--g) - 11px) 4px calc(var(--safe-left) + var(--g) - 11px); background: var(--bg); }
+  .facts { display: flex; justify-content: center; gap: 22px; font-size: 17px; line-height: 1; }
+  .facts span { display: flex; align-items: center; gap: 6px; }
 
-  .dock { position: fixed; left: 0; right: 0; margin: auto; bottom: calc(var(--safe-bottom) + var(--g)); width: min(440px, calc(100% - 2 * var(--g))); box-sizing: border-box; display: flex; gap: 8px; padding: 8px; background: var(--bg); border-radius: var(--r-l); box-shadow: 0 2px 20px rgb(0 0 0 / 0.2); }
+  .dock { position: fixed; left: 0; right: 0; margin: auto; bottom: calc(var(--safe-bottom) + var(--g)); width: min(360px, calc(100% - 2 * var(--g))); box-sizing: border-box; display: flex; gap: 6px; padding: 6px; background: var(--bg); border-radius: var(--r-l); box-shadow: var(--shade); }
   .modes { flex: 1; background: var(--raise); }
-  .modes button { height: var(--h); display: flex; align-items: center; justify-content: center; gap: 10px; text-align: left; font-weight: 700; line-height: 1.15; }
-  .modes small { display: block; font-size: 13px; font-weight: 500; }
-  .ask { flex: none; width: 88px; padding: 0; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: var(--r-m); background: var(--raise); font-size: 17px; transition: transform var(--spring); }
+  .modes button { height: 42px; display: flex; align-items: center; justify-content: center; gap: 9px; text-align: left; font-weight: 600; line-height: 1.15; }
+  .modes small { display: block; font-size: 12px; font-weight: 500; }
+  .ask { flex: none; width: 76px; padding: 0; display: flex; align-items: center; justify-content: center; gap: 5px; border: 0; border-radius: var(--r-m); background: none; font-size: 15px; transition: transform var(--spring); }
   .ask:active:not(:disabled) { transform: scale(0.95); }
   .zoom { display: none; }
 
-  .card { position: fixed; left: var(--rail, 0px); right: 0; margin: auto; bottom: calc(var(--safe-bottom) + var(--g) + 80px); width: min(440px, calc(100% - var(--rail, 0px) - 2 * var(--g))); box-sizing: border-box; background: var(--bg); border-radius: var(--r-l); padding: var(--pad); box-shadow: 0 2px 20px rgb(0 0 0 / 0.2); }
+  .card { position: fixed; left: var(--rail, 0px); right: 0; margin: auto; bottom: calc(var(--safe-bottom) + var(--g) + 68px); width: min(360px, calc(100% - var(--rail, 0px) - 2 * var(--g))); box-sizing: border-box; background: var(--bg); border-radius: var(--r-l); padding: var(--pad); box-shadow: var(--shade); }
   .hint div { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
   .hint .btn small { font-size: 15px; font-weight: 500; }
   .end { bottom: calc(var(--safe-bottom) + var(--g)); padding: 0; background: none; border-radius: 0; box-shadow: none; text-align: center; }
-  .end h1 { font-size: 26px; line-height: 1.2; font-weight: 800; letter-spacing: -0.02em; margin: 0 0 16px; }
-  .end p { margin: -8px 0 16px; display: flex; align-items: center; justify-content: center; gap: 6px; }
+  .end h1 { font-size: 22px; line-height: 1.2; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 14px; }
+  .end p { margin: -8px 0 14px; display: flex; align-items: center; justify-content: center; gap: 6px; }
   .wide { grid-column: 1 / 3; }
 
   .toast { position: fixed; z-index: 20; top: calc(var(--safe-top) + 72px); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 2 * var(--g)); box-sizing: border-box; background: var(--fg); color: var(--bg); padding: 12px 16px; border-radius: var(--r-m); font-weight: 550; text-align: center; }
 
   /* PC, landscape tablets and phones on their side: one rail, with every icon on the same vertical line. */
   @media (min-width: 860px), (orientation: landscape) and (max-height: 500px) {
-    .bar, .dock { --w: 132px; left: calc(var(--safe-left) + var(--g)); right: auto; margin: 0; width: var(--w); box-sizing: border-box; background: none; padding: 0; box-shadow: none; border-radius: 0; }
-    .card { --rail: calc(var(--safe-left) + 148px); bottom: calc(var(--safe-bottom) + var(--g)); }
+    .bar, .dock { --w: 124px; left: calc(var(--safe-left) + var(--g)); right: auto; margin: 0; width: var(--w); box-sizing: border-box; background: none; padding: 0; box-shadow: none; border-radius: 0; }
+    .card { --rail: calc(var(--safe-left) + 140px); bottom: calc(var(--safe-bottom) + var(--g)); }
     .bar { top: calc(var(--safe-top) + var(--g)); grid-template-columns: var(--h) var(--h); justify-content: space-between; row-gap: 12px; }
-    .facts { order: 3; grid-column: 1 / 3; flex-direction: column; gap: 12px; padding-left: 12px; }
-    .facts span { height: 24px; }
+    .facts { order: 3; grid-column: 1 / 3; flex-direction: column; gap: 12px; padding-left: 11px; }
+    .facts span { height: 22px; }
     .dock { flex-direction: column; bottom: calc(var(--safe-bottom) + var(--g)); }
     .modes { grid-template-columns: 1fr; flex: none; --x: 0; --y: var(--at); }
-    .modes::before { width: auto; right: 4px; bottom: auto; height: calc((100% - 8px) / 2); }
+    .modes::before { width: auto; right: 3px; bottom: auto; height: calc((100% - 6px) / 2); }
     .modes button { justify-content: flex-start; padding: 0 0 0 8px; }
     .modes small { white-space: nowrap; }
-    .ask { width: auto; height: var(--h); justify-content: flex-start; padding: 0 0 0 12px; gap: 10px; }
+    .ask { width: auto; height: var(--h); justify-content: flex-start; padding: 0 0 0 11px; gap: 10px; }
   }
   @media (min-width: 860px) and (min-height: 620px) {
     .zoom { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--raise); border-radius: var(--r-m); }
@@ -767,14 +767,14 @@
 
   .stat { margin-bottom: 28px; }
   .stat h3 { margin-top: 8px; }
-  .meter { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin-bottom: 14px; }
+  .meter { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin-bottom: 14px; }
   .meter i { display: block; height: 100%; border-radius: 4px; background: var(--tile); }
   dl { margin: 0; }
   .stat dl { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 24px; }
   .stat dl div { display: flex; justify-content: space-between; }
   dt { color: var(--soft); }
   dd { margin: 0; }
-  .lead { font-size: 17px; margin: 0 0 12px; }
+  .lead { font-size: 15px; margin: 0 0 12px; }
   .help div { display: grid; grid-template-columns: 112px 1fr; gap: 16px; padding: 8px 0; }
   a { color: inherit; }
 </style>
