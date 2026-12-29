@@ -3,7 +3,7 @@ import { LEVELS, type LevelId } from './levels'
 
 /** All amounts are whole tenths of a hint, so sums never pick up rounding errors. */
 export const STARTING_HINTS = 30
-const PAY: Record<Exclude<LevelId, 'custom' | 'shared'>, number> = { easy: 1, medium: 10, hard: 30, extreme: 60 }
+const PAY: Record<Exclude<LevelId, 'custom' | 'shared'>, number> = { easy: 1, medium: 10, hard: 30, extreme: 60, irregular: 5, daily: 10 }
 /** Price of each step: where to look, why, the answer. */
 const PRICES = [0, 2, 3, 5]
 
@@ -13,7 +13,7 @@ export function reward(level: LevelId, size: Config): number {
   const cells = size.w * size.h
   let pay = 0
   for (const l of LEVELS)
-    if (l.id !== 'custom' && l.id !== 'shared' && cells >= l.w * l.h && size.mines / cells >= l.mines / (l.w * l.h)) pay = Math.max(pay, PAY[l.id])
+    if (l.id !== 'custom' && l.id !== 'shared' && l.mines && cells >= l.w * l.h && size.mines / cells >= l.mines / (l.w * l.h)) pay = Math.max(pay, PAY[l.id])
   return pay
 }
 

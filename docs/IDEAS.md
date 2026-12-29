@@ -12,6 +12,8 @@ Hints are earned by winning, so using one is a real choice. A stuck Extreme game
 | Medium | 1 | One full hint, the basic unit |
 | Hard | 3 | Pays about the same per minute as Medium |
 | Extreme | 6 | The largest single payout, but not the fastest way to earn |
+| Irregular | 0.5 | About half the size of Medium |
+| Daily | 1 | Once a day |
 | Custom | Same as the hardest standard level it matches in both size and density | Stops tiny or empty boards from being farmed |
 
 The payouts assume rough solve times of 1, 4, 12 and 30 minutes. They need tuning with real play.
@@ -43,7 +45,8 @@ The payouts assume rough solve times of 1, 4, 12 and 30 minutes. They need tunin
 - **Built:** tap and hold swap jobs between dig mode and flag mode.
 - **Built:** automatic saves, one export file for games, stats and hints, and links that share an exact board without a server.
 - **Built:** side rail, wheel zoom and keyboard for PC and landscape tablets.
-- Daily board, the same for everyone, made from the date.
+- **Built:** irregular boards in eleven shapes. The menu shows the next shape, and you can swap it.
+- **Built:** daily board, the same for everyone, made from the date, with a streak and one hint for clearing it.
 - Replay of your own game, with the slowest moments marked.
 - Practice mode with undo.
 - Lessons: short boards that each teach one pattern.

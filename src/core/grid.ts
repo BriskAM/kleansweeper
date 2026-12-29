@@ -1,9 +1,10 @@
 const cache = new Map<string, number[][]>()
+const shaped = new WeakMap<Uint8Array, number[][]>()
 
-/** Neighbour lists for a w by h board. Cached, because every module needs them. */
-export function neighbours(w: number, h: number): number[][] {
+/** Neighbour lists for a w by h board. Cached, because every module needs them. Cells marked in `hole` do not exist. */
+export function neighbours(w: number, h: number, hole?: Uint8Array): number[][] {
   const key = `${w}x${h}`
-  const hit = cache.get(key)
+  const hit = hole ? shaped.get(hole) : cache.get(key)
   if (hit) return hit
   const out: number[][] = []
   for (let y = 0; y < h; y++)
@@ -14,10 +15,11 @@ export function neighbours(w: number, h: number): number[][] {
           if (!dx && !dy) continue
           const nx = x + dx
           const ny = y + dy
-          if (nx >= 0 && ny >= 0 && nx < w && ny < h) list.push(ny * w + nx)
+          if (nx >= 0 && ny >= 0 && nx < w && ny < h && !hole?.[ny * w + nx]) list.push(ny * w + nx)
         }
-      out.push(list)
+      out.push(hole?.[y * w + x] ? [] : list)
     }
-  cache.set(key, out)
+  if (hole) shaped.set(hole, out)
+  else cache.set(key, out)
   return out
 }

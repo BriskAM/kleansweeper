@@ -93,7 +93,7 @@
   @media (min-width: 860px) {
     header::before { display: none; }
     header { touch-action: auto; }
-    .wrap { justify-items: end; align-items: stretch; padding: var(--g); }
-    .sheet, .clear .sheet { width: 380px; max-height: none; border-radius: var(--r-l); }
+    .wrap { grid-template-rows: minmax(0, 1fr); justify-items: end; align-items: stretch; padding: var(--g); }
+    .sheet, .clear .sheet { width: 380px; max-height: 100%; border-radius: var(--r-l); }
   }
 </style>

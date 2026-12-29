@@ -81,7 +81,7 @@ test('hints explain a move in steps and are correct', async ({ page }) => {
   await settle(page)
   await page.getByLabel(/^Hint/).click()
   await expect(page.locator('.hint').getByText('There is a move')).toBeVisible()
-  await page.getByText('Tell me why').click()
+  await page.getByText('Why?').click()
   await page.getByText('Show me').click()
   const data = await page.evaluate(() => (window as any).ks.r.hint.data)
   const g = await look(page)
@@ -133,7 +133,7 @@ test('hints cost by step, reopening is free, and wins pay', async ({ page }) => 
   await page.getByText('Got it').click()
   await ask.click()
   await expect(ask).toContainText('2.8')
-  await page.getByText('Tell me why').click()
+  await page.getByText('Why?').click()
   await expect(ask).toContainText('2.5')
   await page.getByText('Show me').click()
   await expect(ask).toContainText('2')
@@ -321,4 +321,56 @@ test('a panel can be swiped down, and springs back after a short pull', async ({
   await expect(page.getByRole('dialog')).toBeVisible()
   await pull(330)
   await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+const winNow = (page: import('@playwright/test').Page) => page.evaluate(() => {
+  const g = (window as any).ks.game()
+  return [...g.state.keys()].filter((i: number) => g.state[i] === 0 && !g.mineMap[i])
+})
+
+test('irregular: the menu shows the shape, taps outside do nothing, and the board survives a reload', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Irregular/ }).click()
+  await expect(page.locator('.on .art path')).toHaveCount(1)
+  await page.locator('.on').getByRole('button', { name: 'Play', exact: true }).click()
+  await page.waitForFunction(() => (window as any).ks.game())
+  await settle(page)
+  const at = await page.evaluate(() => {
+    const g = (window as any).ks.game()
+    const mid = [...g.hole.keys()].filter((i: number) => !g.hole[i]).sort((a: number, b: number) => g.near[b].length - g.near[a].length)[0]
+    return { hole: g.hole.indexOf(1) as number, mid: mid as number }
+  })
+  if (at.hole >= 0) {
+    await page.touchscreen.tap(...(await spot(page, at.hole)))
+    await page.waitForTimeout(150)
+    expect((await look(page)).status).toBe('ready')
+  }
+  await firstDig(page, at.mid)
+  const before = await page.evaluate(() => { const g = (window as any).ks.game(); return [...g.hole].join('') + g.shape })
+  await page.reload()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await page.waitForFunction(() => (window as any).ks.game())
+  expect(await page.evaluate(() => { const g = (window as any).ks.game(); return [...g.hole].join('') + g.shape })).toBe(before)
+})
+
+test('daily: opens by itself, pays once, and remembers that it is done', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Daily/ }).click()
+  await page.locator('.on').getByRole('button', { name: 'Play', exact: true }).click()
+  await expect.poll(async () => (await look(page))?.status).toBe('playing')
+  await settle(page)
+  const map = (await look(page)).mines!.join('')
+  for (let i = (await winNow(page))[0]; i !== undefined; i = (await winNow(page))[0]) {
+    await page.evaluate((i) => { const w = (window as any).ks; w.r.camera.reveal(performance.now(), 0, i % w.game().w, Math.floor(i / w.game().w)); w.r.wake() }, i)
+    await page.touchscreen.tap(...(await spot(page, i)))
+  }
+  await expect(page.getByText('You earned 1 hint.')).toBeVisible()
+  await page.getByRole('button', { name: 'Back to menu' }).click()
+  await expect(page.getByText(/^Heart|mines/).first()).toBeVisible()
+  await expect(page.getByText('New board tomorrow')).toBeVisible()
+  await expect(wallet(page)).toHaveText('4')
+  await page.reload()
+  await page.getByRole('button', { name: 'Play again' }).click()
+  await expect.poll(async () => (await look(page))?.status).toBe('playing')
+  expect((await look(page)).mines!.join('')).toBe(map)
 })

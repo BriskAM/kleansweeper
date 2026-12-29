@@ -29,8 +29,8 @@ const EFFORT: Record<StepKind, number> = { single: 0, pair: 1, cases: 4, count: 
  * numbers, UNKNOWN for hidden cells and MINE for known mines. The simplest kind
  * of reasoning that finds something wins, so hints stay as easy as possible.
  */
-export function deduce(cells: Int8Array, w: number, h: number, mines: number): Step[] {
-  const near = neighbours(w, h)
+export function deduce(cells: Int8Array, w: number, h: number, mines: number, hole?: Uint8Array): Step[] {
+  const near = neighbours(w, h, hole)
   const cons: Constraint[] = []
   for (let i = 0; i < cells.length; i++) {
     if (cells[i] < 0) continue
@@ -213,11 +213,11 @@ function byCases(cells: Int8Array, cons: Constraint[], mines: number): Step[] {
 }
 
 /** Cuts a long proof down to the few numbers that are really needed for one cell. */
-export function shrinkProof(cells: Int8Array, w: number, h: number, step: Step): Step {
+export function shrinkProof(cells: Int8Array, w: number, h: number, step: Step, hole?: Uint8Array): Step {
   if (step.kind !== 'cases') return step
   const isSafe = step.safe.length > 0
   const target = isSafe ? step.safe[0] : step.mines[0]
-  const near = neighbours(w, h)
+  const near = neighbours(w, h, hole)
   const far = (i: number) => Math.hypot((i % w) - (target % w), ((i / w) | 0) - ((target / w) | 0))
   const all = [...step.sources].sort((a, b) => far(a) - far(b)).map((cell): Constraint => {
     let need = cells[cell]
@@ -246,12 +246,18 @@ export function shrinkProof(cells: Int8Array, w: number, h: number, step: Step):
 }
 
 /** Plays a board from `first` using logic only. Returns the final view of the board. */
-export function solve(mineMap: Uint8Array, w: number, h: number, first: number) {
-  const near = neighbours(w, h)
+export function solve(mineMap: Uint8Array, w: number, h: number, first: number, hole?: Uint8Array) {
+  const near = neighbours(w, h, hole)
   let mines = 0
   for (const m of mineMap) mines += m
   const cells = new Int8Array(mineMap.length).fill(UNKNOWN)
   let left = mineMap.length - mines
+  if (hole)
+    for (let i = 0; i < hole.length; i++)
+      if (hole[i]) {
+        cells[i] = 0
+        left--
+      }
   const open = (start: number) => {
     const stack = [start]
     while (stack.length) {
@@ -268,7 +274,7 @@ export function solve(mineMap: Uint8Array, w: number, h: number, first: number) 
   let effort = 0
   open(first)
   while (left) {
-    const steps = deduce(cells, w, h, mines)
+    const steps = deduce(cells, w, h, mines, hole)
     if (!steps.length) break
     effort += EFFORT[steps[0].kind]
     for (const s of steps) {

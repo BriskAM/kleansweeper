@@ -10,6 +10,10 @@ export interface Config {
   w: number
   h: number
   mines: number
+  /** For boards that are not rectangles: 1 where there is no cell. */
+  hole?: Uint8Array
+  /** Name of the shape, if it has one. */
+  shape?: string
 }
 
 /** What a move changed. The renderer turns this into animation. */
@@ -36,6 +40,8 @@ export class Game {
   readonly h: number
   readonly mines: number
   readonly size: number
+  readonly hole?: Uint8Array
+  readonly shape?: string
   readonly near: number[][]
   /** Null until the first dig, so the first dig can always be safe. */
   mineMap: Uint8Array | null = null
@@ -44,14 +50,18 @@ export class Game {
   status: Status = 'ready'
   exploded: number | null = null
 
-  constructor({ w, h, mines }: Config) {
+  constructor({ w, h, mines, hole, shape }: Config) {
     this.w = w
     this.h = h
     this.mines = mines
     this.size = w * h
-    this.near = neighbours(w, h)
+    this.hole = hole
+    this.shape = shape
+    this.near = neighbours(w, h, hole)
     this.adj = new Uint8Array(this.size)
     this.state = new Uint8Array(this.size)
+    // A hole counts as open and empty, so nothing has to treat it as special.
+    if (hole) for (let i = 0; i < this.size; i++) if (hole[i]) this.state[i] = OPEN
   }
 
   static restore(s: Snapshot): Game {
@@ -65,7 +75,7 @@ export class Game {
 
   snapshot(): Snapshot {
     return {
-      w: this.w, h: this.h, mines: this.mines,
+      w: this.w, h: this.h, mines: this.mines, ...(this.hole && { hole: this.hole, shape: this.shape }),
       mineMap: this.mineMap?.slice() ?? null,
       state: this.state.slice(), status: this.status, exploded: this.exploded,
     }

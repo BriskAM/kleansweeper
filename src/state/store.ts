@@ -38,6 +38,8 @@ export interface SavedGame {
   replay: boolean
   /** The first dig. A replay starts from it again. */
   first: number
+  /** Which daily board this is. */
+  day?: string
   /** Where the player was looking. Older saves do not have it. */
   view?: View
 }
@@ -107,6 +109,24 @@ export const saveGame = (g: SavedGame) => quietly((d) => d.put('kv', g, `game:${
 export const dropGame = (level: LevelId) => quietly((d) => d.delete('kv', `game:${level}`))
 export const replaceGames = (all: Sessions) =>
   Promise.all(SLOTS.map((id) => (all[id] ? saveGame(all[id]) : dropGame(id))))
+/** The last daily board that was cleared. */
+export interface Daily { day: string; seconds: number; streak: number }
+const DAILY = 'kleansweeper.daily'
+export function loadDaily(): Daily | null {
+  try {
+    const d = JSON.parse(localStorage.getItem(DAILY) ?? 'null')
+    return d && typeof d.day === 'string' && count(d.seconds) && count(d.streak) ? d : null
+  } catch {
+    return null
+  }
+}
+export function saveDaily(d: Daily) {
+  try {
+    localStorage.setItem(DAILY, JSON.stringify(d))
+  } catch {
+    // Private windows can refuse storage. The game still works.
+  }
+}
 export const loadWallet = async () => ((await quietly((d) => d.get('kv', 'wallet'))) as number | undefined) ?? STARTING_HINTS
 export const saveWallet = (tenths: number) => quietly((d) => d.put('kv', tenths, 'wallet'))
 export const loadRecords = async () => ((await quietly((d) => d.get('kv', 'records'))) as Records | undefined) ?? {}
@@ -114,7 +134,7 @@ export const saveRecords = (r: Records) => quietly((d) => d.put('kv', r, 'record
 
 export function exportProgress(settings: Settings, records: Records, wallet: number, sessions: Sessions) {
   const games = Object.values(sessions).filter((s) => s).map((s) => ({
-    ...s, board: { ...s.board, mineMap: [...(s.board.mineMap ?? [])], state: [...s.board.state] },
+    ...s, board: { ...s.board, mineMap: [...(s.board.mineMap ?? [])], state: [...s.board.state], ...(s.board.hole && { hole: [...s.board.hole] }) },
   }))
   const file = new Blob([JSON.stringify({ app: 'kleansweeper', version: 1, settings, records, wallet, games })], { type: 'application/json' })
   const a = document.createElement('a')
@@ -132,14 +152,17 @@ function parseGame(s: SavedGame): SavedGame {
   const { w, h, mines } = s.board
   const mineMap = Uint8Array.from(s.board.mineMap ?? [])
   const state = Uint8Array.from(s.board.state)
-  const ok = SLOTS.includes(s.level) && [w, h, mines, s.seconds, s.hints, s.first].every(count) && w <= 60 && h <= 60 &&
+  const hole = s.board.hole && Uint8Array.from(s.board.hole)
+  const whole = !hole || (hole.length === w * h && hole.every((v, i) => v === 0 || (v === 1 && state[i] === 1 && !mineMap[i])))
+  const ok = whole && SLOTS.includes(s.level) && [w, h, mines, s.seconds, s.hints, s.first].every(count) && w <= 60 && h <= 60 &&
     mineMap.length === w * h && state.length === w * h && s.first < w * h &&
     mineMap.every((m) => m <= 1) && state.every((v) => v <= 2) &&
     mineMap.reduce((a, b) => a + b, 0) === mines && !state.some((v, i) => v === 1 && mineMap[i])
   if (!ok) throw new Error('Damaged paused game')
   return {
-    board: { w, h, mines, mineMap, state, status: 'playing', exploded: null },
+    board: { w, h, mines, mineMap, state, status: 'playing', exploded: null, ...(hole && { hole, shape: String(s.board.shape ?? '').slice(0, 20) || undefined }) },
     level: s.level, mode: s.mode === 'classic' ? 'classic' : 'fair', seconds: s.seconds, hints: s.hints, replay: !!s.replay, first: s.first,
+    ...(typeof s.day === 'string' && { day: s.day }),
   }
 }
 

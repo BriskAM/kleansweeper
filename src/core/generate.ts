@@ -20,14 +20,15 @@ const CANDIDATES = 6
 const COMPARE_MS = 120
 
 export function generate(cfg: Config, first: number, seed: number, noGuess: boolean, challenge: Challenge = 'any', budgetMs = 6000): Board {
-  const { w, h, mines } = cfg
+  const { w, h, mines, hole } = cfg
   const size = w * h
-  const near = neighbours(w, h)
+  const near = neighbours(w, h, hole)
   const rand = rng(seed)
   let zone = new Set([first, ...near[first]])
-  if (size - zone.size < mines) zone = new Set([first])
+  const cells = hole ? size - hole.reduce((a, b) => a + b, 0) : size
+  if (cells - zone.size < mines) zone = new Set([first])
   const free: number[] = []
-  for (let i = 0; i < size; i++) if (!zone.has(i)) free.push(i)
+  for (let i = 0; i < size; i++) if (!zone.has(i) && !hole?.[i]) free.push(i)
 
   const place = () => {
     const pool = free.slice()
@@ -53,7 +54,7 @@ export function generate(cfg: Config, first: number, seed: number, noGuess: bool
     // edge fixes that spot far faster than starting over.
     for (let k = 0; k < 150 && performance.now() < end; k++) {
       tries++
-      const { solved, cells, effort } = solve(map, w, h, first)
+      const { solved, cells, effort } = solve(map, w, h, first, hole)
       if (solved) {
         if (!best || (challenge === 'tricky' ? effort > best.effort : effort < best.effort))
           best = { mineMap: map, fair: true, tries, effort }

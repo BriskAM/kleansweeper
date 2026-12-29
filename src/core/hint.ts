@@ -36,11 +36,11 @@ export function findHint(g: Game, focus: number | null): Hint | null {
     const c = s.safe[0] ?? s.mines[0]
     return Math.hypot((c % g.w) - (focus % g.w), Math.floor(c / g.w) - Math.floor(focus / g.w))
   }
-  const steps = deduce(cells, g.w, g.h, g.mines)
+  const steps = deduce(cells, g.w, g.h, g.mines, g.hole)
   if (!steps.length) return null
   // A cell you can open beats a mine you can flag, then closest to the last move.
   steps.sort((a, b) => Number(!a.safe.length) - Number(!b.safe.length) || dist(a) - dist(b))
-  const s = shrinkProof(cells, g.w, g.h, steps[0])
+  const s = shrinkProof(cells, g.w, g.h, steps[0], g.hole)
   return { sources: s.sources, safe: s.safe, mines: s.mines, wrong: [], why: explain(g, cells, s), result: result(s) }
 }
 

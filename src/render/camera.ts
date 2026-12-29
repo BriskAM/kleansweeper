@@ -1,4 +1,4 @@
-import { clamp, inOut, lerp } from './motion'
+import { clamp, glide, lerp } from './motion'
 
 export interface Insets { top: number; right: number; bottom: number; left: number }
 
@@ -25,6 +25,11 @@ export class Camera {
   private get area() {
     const { top, right, bottom, left } = this.insets
     return { x: left, y: top, w: Math.max(1, this.vw - left - right), h: Math.max(1, this.vh - top - bottom) }
+  }
+
+  get middle() {
+    const a = this.area
+    return { x: a.x + a.w / 2, y: a.y + a.h / 2 }
   }
 
   fitSize() {
@@ -106,6 +111,19 @@ export class Camera {
     this.glide(now, ms, this.s, { x: cx + 0.5, y: cy + 0.5 }, { x: tx, y: ty })
   }
 
+  /** Bring a block of cells into the free area, zooming out if it is too big to fit. */
+  revealBox(now: number, ms: number, l: number, t: number, r: number, b: number) {
+    const a = this.area
+    const s = Math.min(this.s, a.w / (r - l), a.h / (b - t))
+    // Zoom around the middle of the free area, then move only as far as needed.
+    const mx = a.x + a.w / 2, my = a.y + a.h / 2
+    const x = mx - ((mx - this.x) / this.s) * s, y = my - ((my - this.y) / this.s) * s
+    const push = (lo: number, hi: number, start: number, room: number) => (lo < start ? start - lo : hi > start + room ? start + room - hi : 0)
+    const dx = push(x + l * s, x + r * s, a.x, a.w), dy = push(y + t * s, y + b * s, a.y, a.h)
+    if (s === this.s && Math.abs(dx) < 1 && Math.abs(dy) < 1) return
+    this.glide(now, ms, s, { x: l, y: t }, { x: x + l * s + dx, y: y + t * s + dy })
+  }
+
   zoomAt(px: number, py: number, s: number) {
     const n = clamp(s, this.fitSize() * 0.8, MAX_CELL)
     this.x = px - ((px - this.x) / this.s) * n
@@ -140,7 +158,7 @@ export class Camera {
     if (this.move) {
       const m = this.move
       const t = clamp((now - m.t0) / m.ms, 0, 1)
-      const e = inOut(t)
+      const e = glide(t)
       const s = m.s0 * (m.s1 / m.s0) ** e
       // Zooming around the one point that stays still gives a straight, calm path.
       const k = Math.abs(m.s1 / m.s0 - 1) > 0.01 ? (m.s0 / s - 1) / (m.s0 / m.s1 - 1) : e

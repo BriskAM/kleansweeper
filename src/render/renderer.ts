@@ -7,8 +7,8 @@ import { blend, css, mix, numberColors, palette, type Colours, type Palette } fr
 
 const TAU = Math.PI * 2
 const DIGITS = '012345678'
-const OPEN_MS = 340
-const RIPPLE_MS = 26
+const OPEN_MS = 380
+const RIPPLE_MS = 32
 /** Flag inset, as a share of one cell. */
 const INSET = 0.07
 
@@ -33,6 +33,11 @@ export class Renderer {
   onPalette: (p: Palette) => void = () => {}
   /** Called once with the final colours. */
   onTheme: (p: Palette) => void = () => {}
+  /** Called once when a finished board is about to move into view, to make room for the result. */
+  onEnd: () => void = () => {}
+  /** Called when the board starts or stops being larger than the screen shows. */
+  onZoom: (zoomed: boolean) => void = () => {}
+  private zoomed = false
   /** Frames drawn so far. Tests use it to check that the loop goes to sleep. */
   frames = 0
 
@@ -59,6 +64,8 @@ export class Renderer {
   private digits: { dx: number; dy: number }[] | null = null
   private pressed: number[] = []
   private hovered: number | null = null
+  /** Tiles the game flags by itself on a win. They keep the tile colour, so the win never looks greyed out. */
+  private late = new Uint8Array(0)
   private win: { at: number; origin: number } | null = null
   private blast: { at: number; origin: number } | null = null
   private hint: { data: Hint; stage: number; at: number } | null = null
@@ -88,12 +95,13 @@ export class Renderer {
     this.wake()
   }
 
-  load(game: Game) {
+  load(game: Game, prompt = true) {
     this.game = game
     const n = game.size
     this.openAt = new Float64Array(n)
     this.mineAt = new Float64Array(n)
     this.away = new Float32Array(n)
+    this.late = new Uint8Array(n)
     this.flag = new Springs(n, 420, 25)
     this.press = new Springs(n, 700, 40)
     this.hover = new Springs(n, 500, 40)
@@ -103,7 +111,7 @@ export class Renderer {
     this.hovered = null
     this.win = this.blast = this.hint = null
     this.busyUntil = 0
-    this.prompt = game.status === 'ready' ? 1 : 0
+    this.prompt = prompt && game.status === 'ready' ? 1 : 0
     for (let i = 0; i < n; i++) {
       if (game.state[i] === OPEN) this.openAt[i] = -1e9
       if (game.state[i] === FLAG) this.flag.jump(i, 1)
@@ -215,7 +223,7 @@ export class Renderer {
       this.mineAt[i] = now + (this.calm || i === origin ? 0 : 220 + this.gap(i, origin) * 42)
       this.keepBusy(this.mineAt[i] + 420)
     }
-    this.after(this.calm ? 0 : 420, () => this.camera.glideFit(performance.now(), this.calm ? 0 : 950))
+    this.finale(160, 1350)
   }
 
   private celebrate(origin: number, now: number) {
@@ -226,10 +234,20 @@ export class Renderer {
     for (let i = 0; i < g.size; i++) {
       const d = this.gap(i, origin)
       far = Math.max(far, d)
+      if (g.state[i] === HIDDEN) this.late[i] = 1
       if (g.state[i] !== OPEN) this.after(this.calm ? 0 : 420 + d * 34, () => this.flag.go(i, 1))
     }
     this.keepBusy(start + far * 34 + 700)
-    this.after(this.calm ? 0 : 420, () => this.camera.glideFit(performance.now(), this.calm ? 0 : 1000))
+    this.finale(320, 1300)
+  }
+
+  /** Show the whole board in one long move that overlaps the mines or flags appearing. */
+  private finale(wait: number, ms: number) {
+    this.after(this.calm ? 0 : wait, () => {
+      this.onEnd()
+      this.camera.glideFit(performance.now(), this.calm ? 0 : ms)
+      this.wake()
+    })
   }
 
   // ---------- feedback ----------
@@ -260,8 +278,11 @@ export class Renderer {
   showHint(data: Hint | null, stage = 1) {
     this.hint = data && { data, stage, at: performance.now() }
     if (data) {
-      const i = [...data.wrong, ...data.safe, ...data.mines, ...data.sources][0]
-      this.camera.reveal(performance.now(), this.calm ? 0 : 420, i % this.camera.w, Math.floor(i / this.camera.w))
+      const { w, h } = this.camera
+      const all = [...data.wrong, ...data.safe, ...data.mines, ...data.sources]
+      const xs = all.map((i) => i % w), ys = all.map((i) => Math.floor(i / w))
+      this.camera.revealBox(performance.now(), this.calm ? 0 : 420, Math.max(0, Math.min(...xs) - 1), Math.max(0, Math.min(...ys) - 1),
+        Math.min(w, Math.max(...xs) + 2), Math.min(h, Math.max(...ys) + 2))
     }
     this.wake()
   }
@@ -325,7 +346,7 @@ export class Renderer {
     const iris = this.iris
     if (iris) {
       // A critically damped spring, solved exactly: quick to answer, soft to land, no overshoot.
-      const w = iris.to ? 15 : 18
+      const w = iris.to ? 12.5 : 15
       const off = iris.v - iris.to
       const push = iris.speed + w * off
       const fall = Math.exp(-w * dt)
@@ -341,6 +362,8 @@ export class Renderer {
       // The open board needs one more frame, to settle on whole pixels.
       busy ||= !end || iris.to === 1
     }
+    const zoomed = this.game !== null && this.camera.s > this.camera.fitSize() * 1.08
+    if (zoomed !== this.zoomed) this.onZoom((this.zoomed = zoomed))
     this.draw(now)
     busy ||= now < this.busyUntil || this.later.length > 0 || springs.some((s) => s.moving) ||
       (this.prompt > 0 && this.prompt < 1) || (this.hint !== null && (!this.calm || now - this.hint.at < 400))
@@ -574,13 +597,16 @@ export class Renderer {
         const side = (j: number) => p * (1 - j) - (j >= 1 && !sink ? 0.4 : 0)
         const l = side(joinL), r = side(joinR), u = side(joinU), d = side(joinD)
         const R = s * this.inner
-        const corner = (a: number, b: number) => R * Math.min(1, t * 3) * (1 - Math.max(a, b))
+        const bare = (cx: number, cy: number) => cx < 0 || cy < 0 || cx >= w || cy >= h || this.openAt[cy * w + cx] !== 0
+        const bL = bare(x - 1, y), bR = bare(x + 1, y), bU = bare(x, y - 1), bD = bare(x, y + 1)
+        // A corner that is already free is round from the first frame. Others round off as the flag lifts.
+        const corner = (a: number, b: number, free: boolean) => R * (free ? 1 : Math.min(1, t * 3)) * (1 - Math.max(a, b))
         const path = t >= 1 && !this.win ? settled : new Path2D()
         path.roundRect(X(x) + l, Y(y) + u, X(x + 1) - X(x) - l - r, Y(y + 1) - Y(y) - u - d,
-          [corner(joinU, joinL), corner(joinU, joinR), corner(joinD, joinR), corner(joinD, joinL)])
+          [corner(joinU, joinL, bU && bL), corner(joinU, joinR, bU && bR), corner(joinD, joinR, bD && bR), corner(joinD, joinL, bD && bL)])
         if (path === settled) continue
         const won = this.wave(now, i)
-        ctx.fillStyle = css(mix(mix(pal.tile, pal.flag, t), pal.tile, won))
+        ctx.fillStyle = css(this.late[i] ? pal.tile : mix(mix(pal.tile, pal.flag, t), pal.tile, won))
         ctx.fill(path)
       }
     ctx.fillStyle = css(pal.flag)
@@ -589,7 +615,7 @@ export class Renderer {
     for (const i of icons) {
       const t = this.flag.x[i]
       const won = this.wave(now, i)
-      let k = Math.max(0, t) * (1 + 0.3 * Math.sin(Math.PI * won))
+      let k = Math.max(0, t) * (1 + 0.18 * Math.sin(Math.PI * won))
       if (this.mineAt[i]) k *= 1 - clamp((now - this.mineAt[i]) / 160, 0, 1)
       if (k < 0.02) continue
       ctx.save()
@@ -597,7 +623,7 @@ export class Renderer {
       ctx.scale(k * s, k * s)
       ctx.rotate((1 - t) * -0.7)
       ctx.globalAlpha = clamp(t * 1.6, 0, 1)
-      ctx.fillStyle = css(mix(pal.fg, pal.onTile, won))
+      ctx.fillStyle = css(this.late[i] ? pal.onTile : mix(pal.fg, pal.onTile, won))
       this.mark(this.marks.flag, 30)
       ctx.restore()
     }
@@ -619,7 +645,7 @@ export class Renderer {
     ctx.fillStyle = css(pal.fg)
     const line = (i: number, j: number, l: number, t: number, wide: number, high: number) => {
       const a = clamp((Math.min(away[i], away[j]) - 0.6) / 0.4, 0, 1)
-      if (a <= 0 || (!this.openAt[i] && !this.openAt[j])) return
+      if (a <= 0 || (!this.openAt[i] && !this.openAt[j]) || g.hole?.[i] || g.hole?.[j]) return
       if (a >= 1) return settled.rect(l, t, wide, high)
       ctx.globalAlpha = strength * a
       ctx.fillRect(l, t, wide, high)
@@ -647,6 +673,7 @@ export class Renderer {
         for (let x = Math.max(1, x0); x <= x1; x++) {
           const i = y * w + x
           if (!this.openAt[i] || !this.openAt[i - 1] || !this.openAt[i - w] || !this.openAt[i - w - 1]) continue
+          if (g.hole && (g.hole[i] || g.hole[i - 1] || g.hole[i - w] || g.hole[i - w - 1])) continue
           const a = Math.min(away[i], away[i - 1], away[i - w], away[i - w - 1])
           if (a < 0.6) continue
           ctx.globalAlpha = (a - 0.6) * 0.5
@@ -754,8 +781,26 @@ export class Renderer {
     ctx.font = `650 20px ${FONT}`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText('Dig anywhere', ox + (g.w * s) / 2, oy + (g.h * s) / 2)
+    const { x, y } = this.widest(g)
+    ctx.fillText('Dig anywhere', ox + x * s, oy + y * s)
     ctx.globalAlpha = 1
+  }
+
+  /** The middle of a row that is wide enough for the prompt, as close to the centre of the board as possible. */
+  private widest(g: Game) {
+    const mid = { x: g.w / 2, y: g.h / 2 }
+    if (!g.hole) return mid
+    let best = mid, score = -Infinity
+    for (let y = 0; y < g.h; y++)
+      for (let x = 0; x < g.w; x++) {
+        if (g.hole[y * g.w + x]) continue
+        const from = x
+        while (x < g.w && !g.hole[y * g.w + x]) x++
+        const at = { x: (from + x) / 2, y: y + 0.5 }
+        const v = Math.min(x - from, 8) * 3 - Math.hypot(at.x - mid.x, at.y - mid.y)
+        if (v > score) [best, score] = [at, v]
+      }
+    return best
   }
 
   private hintMarks(now: number, g: Game, ox: number, oy: number) {
