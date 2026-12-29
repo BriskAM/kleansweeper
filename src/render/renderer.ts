@@ -252,7 +252,7 @@ export class Renderer {
       if (g.state[i] !== OPEN) this.after(this.calm ? 0 : start + this.gap(i, origin) * step, () => this.flag.go(i, 1))
     }
     this.keepBusy(now + start + far * step + 700)
-    this.finale(280, 1000, Math.max(1000, start + far * step + 300))
+    this.finale(280, 1000, Math.max(900, start + far * step + 160))
   }
 
   /** Show the whole board in one long move while the mines or flags appear. The result waits for both. */

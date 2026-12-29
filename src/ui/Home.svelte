@@ -70,7 +70,7 @@
   $effect(() => {
     void settings.level
     if (first) return void (first = false)
-    const end = performance.now() + 460
+    const end = performance.now() + 500
     let raf = requestAnimationFrame(function follow() {
       const b = main.querySelector('.on')!.getBoundingClientRect()
       const over = Math.min(b.bottom + 16 - main.clientHeight, b.top - 16)
@@ -153,29 +153,32 @@
   .wallet { display: flex; align-items: center; gap: 6px; height: var(--h); padding: 0 var(--pad); margin-right: 0; border: 0; background: none; border-radius: var(--r-m); font-size: 16px; }
 
   /* The menu is gone before the board arrives, and comes back once the board has left. */
-  .page { transition: opacity 300ms 190ms cubic-bezier(0.2, 0.6, 0.3, 1), transform 420ms 190ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s; }
+  .page { transition: opacity 300ms 240ms cubic-bezier(0.2, 0.6, 0.3, 1), transform 420ms 240ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s; }
   .away .page { opacity: 0; transform: scale(0.98); visibility: hidden; transition: opacity 180ms, transform 200ms ease-in, visibility 0s 200ms; }
 
   .levels { display: flex; flex-direction: column; gap: 2px; }
   /* A plain list. Only the chosen level is a card, so only one thing asks for attention. */
-  .level { position: relative; border-radius: var(--r-l); transition: margin var(--ease), color 50ms 90ms; }
+  /* The card fades in 200 ms. Its text swaps colour in one step at the halfway point: a fade
+     there would pass through the colour of the card and the name would vanish. */
+  .level { position: relative; border-radius: var(--r-l); transition: margin var(--ease) 50ms, color 0s 100ms; }
   .level.on { color: var(--on-tile); margin: 6px 0; }
   .level.on:first-child { margin-top: 0; }
-  .face { position: absolute; inset: 0; border-radius: var(--r-l); background: var(--tile); opacity: 0; transition: opacity 240ms; }
-  .on > .face { opacity: 1; transition-duration: 160ms; }
-  .head { position: relative; width: 100%; height: 46px; border: 0; background: none; padding: 0 var(--pad); display: flex; justify-content: space-between; align-items: center; text-align: left; border-radius: var(--r-l); transition: height var(--ease); }
+  .face { position: absolute; inset: 0; border-radius: var(--r-l); background: var(--tile); opacity: 0; transition: opacity 200ms linear; }
+  .on > .face { opacity: 1; }
+  .head { position: relative; width: 100%; height: 46px; border: 0; background: none; padding: 0 var(--pad); display: flex; justify-content: space-between; align-items: center; text-align: left; border-radius: var(--r-l); transition: height var(--ease) 50ms; }
   .on .head { height: 56px; }
-  .name { font-size: 16px; font-weight: 600; line-height: 1; transition: font-size var(--ease); }
+  .name { font-size: 16px; font-weight: 600; line-height: 1; transition: font-size var(--ease) 50ms; }
   .on .name { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin-left: -0.04em; }
-  .side { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--soft); }
-  .on .side { visibility: hidden; }
-  .fold { position: relative; display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--ease); }
+  .side { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--soft); transition: opacity 180ms 140ms; }
+  .on .side { opacity: 0; transition: none; }
+  /* Sizes wait until the text of the closing card has gone, or its edge would cut the button. */
+  .fold { position: relative; display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--ease) 50ms; }
   .on .fold { grid-template-rows: 1fr; }
-  .inner { overflow: hidden; min-height: 0; padding: 0 var(--pad); visibility: hidden; opacity: 0; transition: opacity 90ms, visibility 0s 100ms; }
+  .inner { overflow: hidden; min-height: 0; padding: 0 var(--pad); visibility: hidden; opacity: 0; transition: opacity 50ms, visibility 0s 60ms; }
   /* The text arrives once there is room for it, so no line is cut in half. */
-  .on .inner { visibility: visible; opacity: 1; transition: opacity 240ms 110ms, visibility 0s; }
+  .on .inner { overflow: visible; visibility: visible; opacity: 1; transition: opacity 220ms var(--late, 170ms), visibility 0s; }
   .inner p { margin: 0 0 var(--pad); line-height: 1.45; }
-  .art { position: absolute; top: 12px; right: 12px; width: 84px; height: 84px; opacity: 0; transform: rotate(-60deg) scale(0.4); transition: transform 300ms, opacity 90ms; pointer-events: none; }
+  .art { position: absolute; top: 12px; right: 12px; width: 84px; height: 84px; opacity: 0; transform: rotate(-60deg) scale(0.4); transition: transform 300ms, opacity 50ms; pointer-events: none; }
   .on .art { opacity: 0.22; transform: none; transition: transform var(--spring), opacity 240ms 110ms; }
   .go { display: flex; gap: 8px; padding-bottom: var(--pad); }
   .go button { height: var(--h); border: 0; border-radius: var(--r-m); font-weight: 600; padding: 0 16px; transition: transform var(--spring); }
@@ -183,6 +186,7 @@
   .main { flex: 1; background: var(--on-tile); color: var(--tile); }
   .second { background: color-mix(in srgb, var(--on-tile) 15%, transparent); }
   .go .icon { padding: 0; width: var(--h); display: grid; place-items: center; }
+  .inner:has(.sliders) { --late: 220ms; }
   .sliders { margin: -4px 0 var(--pad); }
   .sliders label { display: grid; grid-template-columns: 52px 1fr 32px; gap: 12px; align-items: center; height: 44px; }
   .sliders b { text-align: right; }
