@@ -174,9 +174,9 @@
   /* Sizes wait until the text of the closing card has gone, or its edge would cut the button. */
   .fold { position: relative; display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--ease) 50ms; }
   .on .fold { grid-template-rows: 1fr; }
-  .inner { overflow: hidden; min-height: 0; padding: 0 var(--pad); visibility: hidden; opacity: 0; transition: opacity 50ms, visibility 0s 60ms; }
+  .inner { overflow: hidden; min-height: 0; padding: 0 var(--pad); visibility: hidden; opacity: 0; transform: translateY(5px); transition: opacity 50ms, transform 0s 60ms, visibility 0s 60ms; }
   /* The text arrives once there is room for it, so no line is cut in half. */
-  .on .inner { overflow: visible; visibility: visible; opacity: 1; transition: opacity 220ms var(--late, 170ms), visibility 0s; }
+  .on .inner { overflow: visible; visibility: visible; opacity: 1; transform: none; transition: opacity 220ms var(--late, 170ms), transform 320ms var(--late, 170ms) cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s; }
   .inner p { margin: 0 0 var(--pad); line-height: 1.45; }
   .art { position: absolute; top: 12px; right: 12px; width: 84px; height: 84px; opacity: 0; transform: rotate(-60deg) scale(0.4); transition: transform 300ms, opacity 50ms; pointer-events: none; }
   .on .art { opacity: 0.22; transform: none; transition: transform var(--spring), opacity 240ms 110ms; }

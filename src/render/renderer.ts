@@ -723,8 +723,8 @@ export class Renderer {
     const py = oy + (Math.floor(origin / g.w) + 0.5) * s
     const ring = clamp((now - at) / 800, 0, 1)
     if (ring < 1 && !this.calm) {
-      ctx.strokeStyle = css(pal.danger, (1 - ring) * 0.8)
-      ctx.lineWidth = s * 0.5 * (1 - ring)
+      ctx.strokeStyle = css(pal.danger, (1 - ring) * 0.6)
+      ctx.lineWidth = s * 0.36 * (1 - ring)
       ctx.beginPath()
       ctx.arc(px, py, s * (0.4 + outCubic(ring) * 6), 0, TAU)
       ctx.stroke()

@@ -682,7 +682,7 @@
   }
   const ms = (n: number) => (calm ? 0 : n)
   /** Where the dock goes when it leaves: down on phones, to the side on wide screens. */
-  const away = $derived(rail ? { x: ms(-24) } : { y: ms(24) })
+  const away = $derived(rail ? { x: ms(-24) } : { y: ms(14) })
 </script>
 
 <svelte:window onkeydown={key} />
@@ -704,7 +704,7 @@
   </header>
 
   {#if !ended}
-    <div class="dock" in:fly|global={{ ...away, duration: ms(320), delay: ms(300), easing: cubicOut }} out:fly|global={{ ...away, duration: ms(220), easing: cubicIn }}>
+    <div class="dock" in:fly|global={{ ...away, duration: ms(460), delay: ms(280), easing: cubicOut }} out:fly|global={{ ...away, duration: ms(220), easing: cubicIn }}>
       <div class="seg modes" role="radiogroup" aria-label="What a tap does" style:--n="2" style:--at={tool === 'dig' ? 0 : 1}>
         <button role="radio" aria-checked={tool === 'dig'} onclick={() => (tool = tool === 'dig' ? 'flag' : 'dig')}><Icon name="dig" size={21} /><span>Dig<small>{tool === 'dig' ? verbs[0] : verbs[1]}</small></span></button>
         <button role="radio" aria-checked={tool === 'flag'} onclick={() => (tool = tool === 'flag' ? 'dig' : 'flag')}><Glyph kind="flag" id={settings.flag} size={22} /><span>Flag<small>{tool === 'flag' ? verbs[0] : verbs[1]}</small></span></button>
