@@ -4,6 +4,7 @@
   import { cubicIn, cubicOut } from 'svelte/easing'
   import { FLAG, Game, HIDDEN, OPEN, type Change } from './core/game'
   import { findHint, type Hint } from './core/hint'
+  import type { GridKind } from './core/grid'
   import { learn, Proofs, visible, type Lesson } from './core/lesson'
   import { TOPICS } from './core/puzzle'
   import { CHORD, CHORD_FLAG, DIG, MARK, pace, perform, type Beat, type Move } from './core/replay'
@@ -56,6 +57,8 @@
   let ended = $state(false)
   /** The mines or flags have appeared, so the result may show. */
   let result = $state(false)
+  /** How long the next card or dock waits, so the one before it has left the same place. */
+  let lag = $state(280)
   let onDaily = $state(false)
   /** What the board is used for. Everything but `play` looks at a board without playing it. */
   let scene = $state<'play' | 'learn' | 'watch' | 'puzzle'>('play')
@@ -64,6 +67,8 @@
   let lesson = $state.raw<Lesson | null>(null)
   let lessonAt = $state(0)
   const lessonStep = $derived(lesson?.steps[lessonAt])
+  /** The losing dig is one of several mines in this step, so the board marks it. */
+  const ringed = $derived(!!lessonStep && lessonStep.mines.length > 1 && lessonStep.mines.includes(game!.exploded ?? -1))
   /** The game that is being watched. `guest` means it came from a link. */
   let film = $state.raw<{ film: Film; beats: Beat[]; guest: boolean } | null>(null)
   let filmAt = $state(0)
@@ -216,6 +221,7 @@
     warmUp()
     const me = ++visit
     history.pushState({ view: 'game' }, '')
+    lag = 280
     screen = 'game'
     begin(g, m, time)
     // Resume where the player left off, so the card opens straight into that place.
@@ -224,10 +230,11 @@
       else if (m.first >= 0) r.camera.show({ ...r.find(m.first), s: r.camera.playSize() })
     }
     const opened = r.show(true, calm ? 0 : 190)
-    if (!mines) return
-    // The first dig is part of the board, so the game makes it.
     await opened
     if (me !== visit || game !== g) return
+    introduce(g.grid.kind)
+    if (!mines) return
+    // The first dig is part of the board, so the game makes it.
     g.setMines(mines)
     done(g.dig(m.first))
     zoomToPlay(m.first)
@@ -238,15 +245,12 @@
     const s = sessions[level.id]
     if (s && !fresh) enter(Game.restore(s.board), { level: s.level, mode: s.mode, hints: s.hints, replay: s.replay, first: s.first, day: s.day, moves: s.moves }, s.seconds, s.view)
     else if (level.id === 'daily') playDaily()
-    else {
-      enter(new Game(nextBoard()), { level: level.id, mode: settings.mode, hints: 0, replay: false, first: -1, moves: [] })
-      introduce(level.grid)
-    }
+    else enter(new Game(nextBoard()), { level: level.id, mode: settings.mode, hints: 0, replay: false, first: -1, moves: [] })
   }
 
   /** One line about a new kind of board, the first time only. */
-  function introduce(kind: Level['grid']) {
-    if (!kind || settings.met.includes(kind)) return
+  function introduce(kind: GridKind) {
+    if (kind === 'square' || settings.met.includes(kind)) return
     settings.met = [...settings.met, kind]
     if (kind === 'hex') say('Each cell touches six others here, so the highest number is 6.')
     else if (kind === 'torus') say('Opposite edges touch here. Drag in any direction and the board comes round again.')
@@ -275,19 +279,17 @@
     if (settings.level === 'shared' && !sessions.shared) settings.level = 'easy'
   }
 
-  /** Start again from the end screen. The old board leaves before the new one arrives. */
+  /** Start again from the end screen. The old board turns into the new one. */
   async function again(replay: boolean) {
     const old = game
     if (!old || leaving) return
     if (!replay) leaveShared()
     const me = visit
     const fresh = new Game(replay ? old.config() : nextBoard())
-    ended = result = false
-    await r.show(false)
-    if (me !== visit) return
-    begin(fresh, replay ? { ...meta, hints: 0, replay: meta.level !== 'daily' || meta.replay, moves: [[DIG, meta.first, 0]] } : { level: level.id, mode: settings.mode, hints: 0, replay: false, first: -1, moves: [] }, 0)
+    lag = 150
+    r.turn(() => begin(fresh, replay ? { ...meta, hints: 0, replay: meta.level !== 'daily' || meta.replay, moves: [[DIG, meta.first, 0]] } : { level: level.id, mode: settings.mode, hints: 0, replay: false, first: -1, moves: [] }, 0))
     const { first } = meta
-    await r.show(true)
+    await pause(ms(300))
     if (!replay || me !== visit || game !== fresh) return
     // A board is only proven fair from its first dig, so a replay starts from the same cell.
     fresh.setMines(old.mineMap!)
@@ -541,6 +543,7 @@
   }
   function seeWhy() {
     if (!lesson?.steps.length || scene !== 'play') return
+    lag = 150
     scene = 'learn'
     result = false
     lessonAt = 0
@@ -553,6 +556,7 @@
     point(h, 3)
   }
   function toResult() {
+    lag = 150
     if (scene === 'learn') {
       r.showHint(null)
       r.relive()
@@ -562,7 +566,7 @@
       const g = game!
       for (; filmAt < film.film.moves.length; filmAt++) perform(g, film.film.moves[filmAt])
       seconds = film.film.seconds
-      r.load(g, false)
+      r.turn(() => r.load(g, false))
     }
     scene = 'play'
     ended = result = true
@@ -581,6 +585,7 @@
     meta = { ...meta, replay: true, hints: meta.hints, moves: undefined }
     scene = 'play'
     lesson = null
+    lag = 150
     ended = false
     sync()
     insets()
@@ -592,7 +597,7 @@
 
   const pause = (n: number) => new Promise((ok) => setTimeout(ok, n))
   /** Plays a finished game again, move by move, at a speed that fits its length. */
-  async function run(f: Film, guest: boolean, opening: Promise<void>) {
+  async function run(f: Film, guest: boolean, opening: Promise<unknown>) {
     const me = visit
     const g = game!
     film = { film: f, beats: pace(f.moves), guest }
@@ -604,21 +609,28 @@
     sync()
     await tick()
     insets()
-    r.camera.fit()
+    if (r.unfolding) r.camera.fit()
+    else r.camera.glideFit(performance.now(), ms(420))
     await opening
     const live = () => me === visit && game === g && scene === 'watch'
     for (const [k, beat] of film.beats.entries()) {
-      for (let left = calm ? Math.min(beat.wait, 400) : beat.wait; left > 0 || paused; left -= paused ? 0 : 40) {
+      const wait = calm ? Math.min(beat.wait, 400) : beat.wait
+      const from = seconds, to = f.moves[k][2] / 10
+      for (let left = wait; left > 0 || paused; left -= paused ? 0 : 40) {
         await pause(Math.min(40, Math.max(0, left)) || 40)
         if (!live()) return
+        // The clock runs through the wait, so a long thought never looks like a hang.
+        if (wait) seconds = Math.max(from, to - (to - from) * Math.max(0, left / wait))
       }
       if (!live()) return
       const c = perform(g, f.moves[k])
-      seconds = f.moves[k][2] / 10
+      seconds = to
       filmAt = k + 1
       if (g.status !== 'playing') ended = true
+      r.tapped(f.moves[k][1])
       r.apply(c)
       sync()
+      if (g.status === 'won') minesLeft = 0
     }
   }
   async function watch() {
@@ -626,14 +638,12 @@
     if (!old || leaving || scene !== 'play') return
     const f: Film = film?.film ?? { cfg: old.config(), mineMap: old.mineMap!, moves: meta.moves!, mode: meta.mode, first: meta.first, seconds, won: true }
     const guest = film?.guest ?? false
-    const me = visit
-    result = false
-    await r.show(false)
-    if (me !== visit) return
-    game = new Game(f.cfg)
-    game.setMines(f.mineMap)
-    r.load(game, false)
-    run(f, guest, r.show(true))
+    const g = new Game(f.cfg)
+    g.setMines(f.mineMap)
+    game = g
+    lag = 150
+    r.turn(() => r.load(g, false))
+    run(f, guest, pause(ms(480)))
   }
   /** A game that someone sent starts at once. */
   async function openFilm(f: Film) {
@@ -641,6 +651,7 @@
     if (screen === 'game') return
     visit++
     history.pushState({ view: 'game' }, '')
+    lag = 280
     screen = 'game'
     const g = new Game(f.cfg)
     g.setMines(f.mineMap)
@@ -664,13 +675,11 @@
     if (!inside) {
       visit++
       history.pushState({ view: 'game' }, '')
+      lag = 260
       screen = 'game'
     }
-    const me = visit
-    if (inside) await r.show(false)
-    if (me !== visit) return
     const g = practice.open(step)
-    begin(g, { level: 'shared', mode: 'fair', hints: 0, replay: true, first: -1 }, 0)
+    r.turn(() => begin(g, { level: 'shared', mode: 'fair', hints: 0, replay: true, first: -1 }, 0))
     scene = 'puzzle'
     puzzle = step
     puzzleDone = helped = false
@@ -681,14 +690,15 @@
     proofs = new Proofs(g.grid, visible(g, true), g.mines)
     await tick()
     insets()
+    if (inside) return r.camera.glideFit(performance.now(), ms(420))
     r.camera.fit()
-    r.show(true, inside ? 0 : ms(190))
+    r.show(true, ms(190))
   }
   function answer(i: number) {
     const g = game!
     if (!proofs || !puzzle || puzzleDone || g.state[i] === OPEN) return
     if (!proofs.safe.includes(i)) {
-      r.nudge(i)
+      r.refuse(i)
       buzz([20, 40, 20])
       puzzleText = g.state[i] === FLAG ? 'That mine is already marked.' : proofs.mines.includes(i) ? 'That one has to be a mine. Look for a cell that cannot be.' : 'Nothing proves that cell yet. Look for one you can be sure of.'
       spoken = puzzleText
@@ -854,6 +864,7 @@
     }
     r.onEnd = insets
     r.onResult = () => {
+      lag = scene === 'watch' ? 150 : 0
       if (scene === 'watch') scene = 'play'
       if (status === 'lost' && !film) lesson = learn(game!, lastCell)
       result = true
@@ -978,7 +989,7 @@
   </header>
 
   {#if !ended && scene === 'play'}
-    <div class="dock" in:fly|global={{ ...away, duration: ms(460), delay: ms(280), easing: cubicOut }} out:fly|global={{ ...away, duration: ms(220), easing: cubicIn }}>
+    <div class="dock" in:fly|global={{ ...away, duration: ms(460), delay: ms(lag), easing: cubicOut }} out:fly|global={{ ...away, duration: ms(220), easing: cubicIn }}>
       <div class="seg modes" role="radiogroup" aria-label="What a tap does" style:--n="2" style:--at={tool === 'dig' ? 0 : 1}>
         <button role="radio" aria-checked={tool === 'dig'} onclick={() => (tool = tool === 'dig' ? 'flag' : 'dig')}><Icon name="dig" size={21} /><span>Dig<small>{tool === 'dig' ? verbs[0] : verbs[1]}</small></span></button>
         <button role="radio" aria-checked={tool === 'flag'} onclick={() => (tool = tool === 'flag' ? 'dig' : 'flag')}><Glyph kind="flag" id={settings.flag} size={22} /><span>Flag<small>{tool === 'flag' ? verbs[0] : verbs[1]}</small></span></button>
@@ -1005,9 +1016,9 @@
   {/if}
 
   {#if scene === 'learn' && lesson && lessonStep}
-    <div class="card hint low" bind:this={hintCard} in:fly|global={{ y: ms(28), duration: ms(280), easing: cubicOut }} out:fly|global={{ y: ms(28), duration: ms(150), easing: cubicIn }}>
+    <div class="card hint low" bind:this={hintCard} in:fly|global={{ y: ms(28), duration: ms(280), delay: ms(lag), easing: cubicOut }} out:fly|global={{ y: ms(28), duration: ms(150), easing: cubicIn }}>
       <h2>{lessonAt ? 'Then' : 'Just before the mine'}{#if lesson.steps.length > 1}<small>{lessonAt + 1} of {lesson.steps.length}</small>{/if}</h2>
-      <p>{lessonStep.why} {lessonStep.result}</p>
+      <p>{lessonStep.why} {lessonStep.result}{#if ringed} You dug the one with the ring.{/if}</p>
       <div>
         <button class="btn" onclick={toResult}>Done</button>
         {#if lessonAt < lesson.steps.length - 1}<button class="btn solid" onclick={() => { lessonAt++; showStep() }}>Next</button>
@@ -1015,9 +1026,9 @@
       </div>
     </div>
   {:else if scene === 'watch' && film}
-    <div class="card hint low" bind:this={hintCard} in:fly|global={{ y: ms(28), duration: ms(280), easing: cubicOut }} out:fly|global={{ y: ms(28), duration: ms(150), easing: cubicIn }}>
+    <div class="card hint low" bind:this={hintCard} in:fly|global={{ y: ms(28), duration: ms(280), delay: ms(lag), easing: cubicOut }} out:fly|global={{ y: ms(28), duration: ms(150), easing: cubicIn }}>
       <h2>{thought ? `Thinking for ${thought} seconds` : 'Watching'}<small>{filmAt} of {film.beats.length}</small></h2>
-      <div class="film"><i style:transform="scaleX({filmAt / film.beats.length})"></i>{#each film.beats as b, k}{#if b.thought}<b style:left="{(k / film.beats.length) * 100}%"></b>{/if}{/each}</div>
+      <div class="film"><i style:transform="scaleX({filmAt / film.beats.length})"></i>{#each film.beats as b, k}{#if b.thought}<b class={{ now: k === filmAt }} style:left="{(k / film.beats.length) * 100}%"></b>{/if}{/each}</div>
       <div>
         <button class="btn" onclick={() => (paused = !paused)}>{paused ? 'Play' : 'Pause'}</button>
         <button class="btn" onclick={shareFilm}><Icon name="share" size={20} />Send</button>
@@ -1025,9 +1036,9 @@
       </div>
     </div>
   {:else if scene === 'puzzle' && puzzle}
-    <div class="card hint low" bind:this={hintCard} in:fly|global={{ y: ms(28), duration: ms(280), easing: cubicOut }} out:fly|global={{ y: ms(28), duration: ms(150), easing: cubicIn }}>
+    <div class="card hint low" bind:this={hintCard} in:fly|global={{ y: ms(28), duration: ms(280), delay: ms(lag), easing: cubicOut }} out:fly|global={{ y: ms(28), duration: ms(150), easing: cubicIn }}>
       <h2>{puzzleDone ? 'Right' : TOPICS[puzzle.topic].name}<small>{#if puzzleDone && earned}<Icon name="bulb" size={17} /> +{earned / 10}{:else}{puzzle.n === null ? 'Extra' : `${puzzle.n + 1} of ${TOPICS[puzzle.topic].seeds.length}`}{/if}</small></h2>
-      <p class="fixed">{puzzleText}</p>
+      <div class="fixed">{#key puzzleText}<p in:fade={{ duration: ms(180) }}>{puzzleText}</p>{/key}</div>
       <div>
         {#if puzzleDone}<button class="btn solid" onclick={() => practise(practice.next(solved, puzzle))}>Next puzzle</button>
         {:else}
@@ -1039,7 +1050,7 @@
   {/if}
 
   {#if result && film?.guest}
-    <section class="card end" in:fly|global={{ y: ms(12), duration: ms(440), easing: cubicOut }} out:fly|global={{ y: ms(16), duration: ms(180), easing: cubicIn }}>
+    <section class="card end" in:fly|global={{ y: ms(12), duration: ms(440), delay: ms(lag), easing: cubicOut }} out:fly|global={{ y: ms(16), duration: ms(180), easing: cubicIn }}>
       <h1>{status === 'won' ? `Cleared in ${clock(film.film.seconds)}` : 'They hit a mine'}</h1>
       <div class="pair">
         <button class="btn" onclick={watch}>Watch again</button>
@@ -1047,7 +1058,7 @@
       </div>
     </section>
   {:else if result}
-    <section class="card end" in:fly|global={{ y: ms(12), duration: ms(440), easing: cubicOut }} out:fly|global={{ y: ms(16), duration: ms(180), easing: cubicIn }}>
+    <section class="card end" in:fly|global={{ y: ms(12), duration: ms(440), delay: ms(lag), easing: cubicOut }} out:fly|global={{ y: ms(16), duration: ms(180), easing: cubicIn }}>
       <h1>{status === 'won' ? `Cleared in ${clock(seconds)}` : 'You hit a mine'}</h1>
       {#if newBest || earned}<p>{#if onDaily && daily && daily.streak > 1}<b>{daily.streak} days in a row.</b> {/if}{#if newBest}<b>New best time.</b> {/if}{#if earned}<Icon name="bulb" size={21} /> You earned {hints(earned)}.{/if}</p>{:else if lesson}<p>{lesson.verdict}</p>{/if}
       <div class={['pair', { odd: (Number(!!lesson?.steps.length || watchable) + Number(!onDaily)) % 2 === 1 }]}>
@@ -1171,10 +1182,13 @@
   .low h2 small { display: flex; align-items: center; gap: 4px; font-size: 14px; font-weight: 500; color: var(--soft); }
   .low p { line-height: 1.45; }
   /* Room for the longest text, so the board does not move when the words change. */
-  .fixed { min-height: 5.8em; }
+  .hint .fixed { display: block; min-height: 5.8em; }
   .hint .film { position: relative; display: block; height: 4px; border-radius: 2px; background: var(--line); margin: 14px 0 18px; }
-  .film i { position: absolute; inset: 0; border-radius: 2px; background: var(--tile); transform-origin: 0 50%; }
+  .film i { position: absolute; inset: 0; border-radius: 2px; background: var(--tile); transform-origin: 0 50%; transition: transform var(--ease); }
   .film b { position: absolute; top: -4px; width: 3px; height: 12px; margin-left: -1px; border-radius: 2px; background: var(--fg); }
+  .film .now { animation: think 900ms ease-in-out infinite alternate; }
+  :global(.calm) .film .now { animation: none; }
+  @keyframes think { to { transform: scaleY(1.5); } }
 
   .toast { position: fixed; z-index: 20; top: calc(var(--safe-top) + 72px); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 2 * var(--g)); box-sizing: border-box; background: var(--fg); color: var(--bg); padding: 12px 16px; border-radius: var(--r-m); font-weight: 550; text-align: center; }
 

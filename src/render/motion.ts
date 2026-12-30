@@ -1,6 +1,7 @@
 export const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 export const outCubic = (t: number) => 1 - (1 - t) ** 3
+export const easeInOut = (t: number) => t * t * (3 - 2 * t)
 export const inCubic = (t: number) => t * t * t
 /**
  * For the camera: a critically damped spring. It leaves softly, is quick early and then

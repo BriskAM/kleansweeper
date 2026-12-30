@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { cubicOut } from 'svelte/easing'
   import { scale } from 'svelte/transition'
   import { amount, hints, reward } from '../state/economy'
   import { LEVELS, maxMines, UNUSUAL, type Level, type LevelId } from '../state/levels'
@@ -98,6 +99,8 @@
     if (session && !sure) sure = true
     else play(true)
   }
+  /** A button that comes or goes next to Play, which grows into the room. */
+  const widen = (_: Element) => ({ duration: document.documentElement.classList.contains('calm') ? 0 : 220, easing: cubicOut, css: (t: number) => `width: calc(var(--h) * ${t}); margin-left: ${-8 * (1 - t)}px; opacity: ${t}; overflow: hidden` })
   const links: [SheetName, string][] = [['look', 'Look'], ['stats', 'Stats'], ['settings', 'Settings'], ['help', 'Help']]
 </script>
 
@@ -141,7 +144,7 @@
                   {#if !sure}<button class="second icon" onclick={share} aria-label="Share this board"><Icon name="share" size={20} /></button>{/if}
                 {:else}
                   <button class="main" onclick={fresh}>{l.id === 'daily' && dailyDone ? 'Play again' : 'Play'}</button>
-                  {#if l.id === 'unusual' && settings.unusual === 'irregular'}<button class="second icon" onclick={shuffle} aria-label="Another shape"><Icon name="shuffle" size={20} /></button>{/if}
+                  {#if l.id === 'unusual' && settings.unusual === 'irregular'}<button class="second icon" transition:widen onclick={shuffle} aria-label="Another shape"><Icon name="shuffle" size={20} /></button>{/if}
                 {/if}
               </div>
             </div>
@@ -167,8 +170,8 @@
   h1 { margin: 0; font-size: 28px; line-height: 0.98; font-weight: 750; letter-spacing: -0.03em; text-box: trim-both cap alphabetic; }
   .wallet { display: flex; align-items: center; gap: 6px; height: var(--h); padding: 0 var(--pad); margin-right: 0; border: 0; background: none; border-radius: var(--r-m); font-size: 16px; }
 
-  /* The menu is gone before the board arrives, and comes back once the board has left. */
-  .page { transition: opacity 300ms 240ms cubic-bezier(0.2, 0.6, 0.3, 1), transform 420ms 240ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s; }
+  /* The menu is gone before the board arrives, and comes back once the board has all but left. */
+  .page { transition: opacity 300ms 160ms cubic-bezier(0.2, 0.6, 0.3, 1), transform 420ms 160ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s; }
   .away .page { opacity: 0; transform: scale(0.98); visibility: hidden; transition: opacity 180ms, transform 200ms ease-in, visibility 0s 200ms; }
 
   .levels { display: flex; flex-direction: column; gap: 2px; }
@@ -203,8 +206,9 @@
   .go .icon { padding: 0; width: var(--h); display: grid; place-items: center; }
   .inner:has(.sliders) { --late: 220ms; }
   .kinds { margin: 0 calc(-0.25 * var(--pad)) 12px; background: color-mix(in srgb, var(--on-tile) 15%, transparent); }
-  .kinds::before { background: var(--on-tile); }
-  .kinds button { height: 38px; padding: 0; font-size: 14px; }
+  /* The words change colour when the highlight is under them, never on the bare card. */
+  .kinds::before { background: var(--on-tile); transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .kinds button { height: 38px; padding: 0; font-size: 14px; transition: color 90ms 60ms; }
   .kinds button[aria-checked='true'] { color: var(--tile); }
   .sliders { margin: -4px 0 var(--pad); }
   .sliders label { display: grid; grid-template-columns: 52px 1fr 32px; gap: 12px; align-items: center; height: 44px; }

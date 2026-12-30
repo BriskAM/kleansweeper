@@ -3,7 +3,7 @@ import type { Hint } from '../core/hint'
 import { HEX_ROW, HEX_TALL } from '../core/grid'
 import { Camera } from './camera'
 import { across, fillet, hexagon, side } from './hex'
-import { clamp, inCubic, lerp, outBack, outCubic, Springs } from './motion'
+import { clamp, easeInOut, inCubic, lerp, outBack, outCubic, Springs } from './motion'
 import { FLAGS, MINES, pick } from './marks'
 import { blend, css, mix, numberColors, palette, type Colours, type Palette } from './themes'
 
@@ -23,6 +23,8 @@ const FONT = '"Figtree Variable", system-ui, sans-serif'
 /** The board fades and grows in once the menu is nearly gone, and fades out before it returns. */
 const SHOW_MS = 520
 const HIDE_MS = 220
+/** One board turning into the next. */
+const TURN_MS = 340
 
 export class Renderer {
   readonly camera = new Camera(1, 1)
@@ -81,7 +83,14 @@ export class Renderer {
   private late = new Uint8Array(0)
   private win: { at: number; origin: number; step: number } | null = null
   private blast: { at: number; origin: number; from: Place; undo?: number } | null = null
-  private hint: { data: Hint; stage: number; at: number; box: [number, number, number, number] } | null = null
+  private hint: { data: Hint; stage: number; at: number; box: [number, number, number, number]; gone?: number } | null = null
+  /** A picture of the last board, which fades out over the new one. */
+  private ghost: { image: HTMLCanvasElement; x: number; y: number; s: number; follows: boolean; t: number } | null = null
+  /** How far the numbers step back that have nothing to do with an explanation. */
+  private hush = { x: 0, to: 0 }
+  /** A tap in a game that is being watched, and a tap that a puzzle did not accept. */
+  private ping: { i: number; at: number } | null = null
+  private refusal: { i: number; at: number } | null = null
   private hex = false
   private table = new Int32Array(0)
   private prompt = 0
@@ -105,6 +114,7 @@ export class Renderer {
     this.canvas.height = Math.round(h * this.dpr)
     this.camera.vw = w
     this.camera.vh = h
+    this.ghost = null
     // Resizing clears the canvas, so draw at once instead of flashing blank.
     this.draw(performance.now())
     this.wake()
@@ -125,7 +135,8 @@ export class Renderer {
     this.later = []
     this.pressed = []
     this.hovered = null
-    this.win = this.blast = this.hint = null
+    this.win = this.blast = this.hint = this.ping = this.refusal = null
+    this.hush = { x: 0, to: 0 }
     this.busyUntil = 0
     this.prompt = prompt && game.status === 'ready' ? 1 : 0
     for (let i = 0; i < n; i++) {
@@ -183,6 +194,28 @@ export class Renderer {
     })
   }
 
+  /**
+   * Go from this board straight to the next one. The board as it is now fades out over whatever is
+   * loaded after this call. When both have the same size the view stays, so tiles turn in place.
+   */
+  turn(run: () => void) {
+    const { camera: cam, canvas, game } = this
+    const { x, y, s } = cam
+    if (!this.calm && game) {
+      const image = document.createElement('canvas')
+      image.width = canvas.width
+      image.height = canvas.height
+      image.getContext('2d')!.drawImage(canvas, 0, 0)
+      this.ghost = { image, x, y, s, follows: false, t: 0 }
+    }
+    run()
+    const next = this.game
+    if (!game || !next || next.w !== game.w || next.h !== game.h || next.grid.kind !== game.grid.kind) return
+    if (this.ghost) this.ghost.follows = true
+    Object.assign(cam, { x, y, s })
+    cam.glideFit(performance.now(), this.calm ? 0 : 420)
+  }
+
   /** True while the board is still far from its place, so a tap could hit the wrong cell. */
   get unfolding() {
     return this.stage !== null && (!this.stage.open || this.stage.k < 0.985)
@@ -190,7 +223,7 @@ export class Renderer {
 
   clear() {
     this.game = null
-    this.stage = null
+    this.stage = this.ghost = null
     this.later = []
     this.wake()
   }
@@ -347,7 +380,24 @@ export class Renderer {
     this.wake()
   }
 
-  /** `least` is the smallest cell size at which the marks are still easy to read. */
+  /** Shows where a move was made while a game is being watched. */
+  tapped(i: number) {
+    this.ping = { i, at: performance.now() }
+    this.keepBusy(performance.now() + 480)
+    this.wake()
+  }
+
+  /** A tile that shakes its head, because the answer was wrong. */
+  refuse(i: number) {
+    if (this.game!.state[i] !== HIDDEN) return this.nudge(i)
+    this.refusal = { i, at: performance.now() }
+    this.press.go(i, 1.3)
+    this.after(240, () => this.press.go(i, 0))
+    this.keepBusy(performance.now() + 400)
+    this.wake()
+  }
+
+  /** `least` is the smallest cell size at which the marks are still easy to read. An explanation sets it. */
   showHint(data: Hint | null, stage = 1, least = 0) {
     if (data) {
       const all = [...data.sources, ...data.wrong, ...data.safe, ...data.mines]
@@ -355,7 +405,9 @@ export class Renderer {
       const from = this.find(all[0])
       this.hint = { data, stage, at: performance.now(), box: this.around(data.sources.length && stage < 3 ? data.sources : all, from) }
       this.camera.revealBox(performance.now(), this.calm ? 0 : 420, least, ...this.around(all, from))
-    } else this.hint = null
+    } else if (this.calm) this.hint = null
+    else if (this.hint) this.hint.gone ??= performance.now()
+    this.hush.to = data && least ? 1 : 0
     this.wake()
   }
 
@@ -440,13 +492,26 @@ export class Renderer {
       }
       busy = true
     }
+    const { hush, ghost } = this
+    if (hush.x !== hush.to) {
+      const left = hush.to - hush.x
+      hush.x = this.calm || Math.abs(left) < 0.01 ? hush.to : hush.x + left * (1 - Math.exp(-dt * 11))
+      busy = true
+    }
+    if (ghost) {
+      ghost.t += Math.min(passed, 0.1) * 1000
+      if (ghost.t >= TURN_MS) this.ghost = null
+      busy = true
+    }
+    if (this.hint?.gone && now - this.hint.gone > 150) this.hint = null
     const stage = this.stage
     if (stage) {
       // Real time, so on a slow phone it still ends on schedule.
       stage.time += Math.min(passed, 0.2) * 1000
       const ms = stage.open ? SHOW_MS : HIDE_MS
       const t = this.calm ? 1 : clamp(stage.time / ms, 0, 1)
-      stage.a = lerp(stage.a0, stage.open ? 1 : 0, stage.open ? clamp(t * 2, 0, 1) : t)
+      // The colours are full after a quarter of the way, or the tiles would look muddy for a moment.
+      stage.a = lerp(stage.a0, stage.open ? 1 : 0, outCubic(stage.open ? clamp(t * 3.4, 0, 1) : t))
       stage.k = lerp(stage.k0, stage.open ? 1 : 0.97, stage.open ? 1 - (1 - t) ** 4 : t * t)
       if (t >= (stage.open ? 0.7 : 1)) stage.done()
       if (t >= 1 && stage.open) this.stage = null
@@ -483,6 +548,14 @@ export class Renderer {
     cam.x = x
     cam.y = y
     cam.s = s
+    const { ghost } = this
+    if (ghost) {
+      const f = ghost.follows ? s / ghost.s : 1
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
+      ctx.globalAlpha = 1 - easeInOut(clamp(ghost.t / TURN_MS, 0, 1))
+      ctx.drawImage(ghost.image, ghost.follows ? x - ghost.x * f : 0, ghost.follows ? y - ghost.y * f : 0, cam.vw * f, cam.vh * f)
+      ctx.globalAlpha = 1
+    }
     if (a >= 1) return
     // Covering the board with the background costs less than drawing it see-through.
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
@@ -527,6 +600,7 @@ export class Renderer {
     this.numbers(now, g, seen, X, Y)
     if (this.blast) this.mines(now, g, seen)
     if (this.hint) this.hintMarks(now, seen)
+    this.answers(now, seen)
     if (this.cursor) {
       ctx.strokeStyle = css(pal.fg)
       ctx.lineWidth = Math.max(2, s * 0.07)
@@ -615,6 +689,22 @@ export class Renderer {
       ctx.strokeStyle = css(covered ? pal.onTile : pal.fg, 0.4)
       ctx.stroke()
     }
+    if (wrap.y) return
+    // Only the twisted join has these: one arrow up and one down, above and below the board.
+    ctx.strokeStyle = css(pal.fg, 0.7)
+    ctx.lineJoin = 'round'
+    ctx.beginPath()
+    for (let u = Math.ceil(x0 / g.w) * g.w; u <= x1 + 1; u += g.w)
+      for (const v of [-0.6, g.h + 0.6])
+        for (const d of [-1, 1]) {
+          const cx = x + (u + d * 0.2) * s, cy = y + v * s, tip = cy + d * s * 0.27, wing = s * 0.13
+          ctx.moveTo(cx, cy - d * s * 0.27)
+          ctx.lineTo(cx, tip)
+          ctx.moveTo(cx - wing, tip - d * wing)
+          ctx.lineTo(cx, tip)
+          ctx.lineTo(cx + wing, tip - d * wing)
+        }
+    ctx.stroke()
   }
 
   /** Boards that repeat show each cell once at full strength. The copies around that fade away. */
@@ -624,7 +714,8 @@ export class Renderer {
     const strip = (from: number, dir: number, across: boolean) => {
       const to = from + dir * fade
       const g = across ? ctx.createLinearGradient(from, 0, to, 0) : ctx.createLinearGradient(0, from, 0, to)
-      g.addColorStop(0, css(pal.bg, 0.5))
+      g.addColorStop(0, css(pal.bg, 0))
+      g.addColorStop(0.3, css(pal.bg, 0.5))
       g.addColorStop(1, css(pal.bg))
       ctx.fillStyle = g
       const end = dir < 0 ? 0 : across ? vw : vh
@@ -991,6 +1082,7 @@ export class Renderer {
     const colours = this.colourNumbers ? numberColors(pal.dark) : null
     const inks = Array.from({ length: 8 }, (_, k) => colours?.[k] ?? pal.fg)
     const inkCss = inks.map((c) => css(c))
+    const speaks = new Set(this.hint?.data.sources)
     for (let y = y0; y <= y1; y++)
       for (let x = x0; x <= x1; x++) {
         const i = at(x, y)
@@ -1002,7 +1094,7 @@ export class Renderer {
         const won = this.wave(now, i)
         const hop = Math.sin(Math.PI * won)
         const k = (e < 1 ? lerp(0.35, 1, outBack(e)) : 1) * (1 + 0.32 * hop)
-        ctx.globalAlpha = clamp(e * 1.5, 0, 1) * (this.dimDone ? lerp(1, 0.36, clamp(this.dim.x[i], 0, 1) * (1 - hop)) : 1)
+        ctx.globalAlpha = clamp(e * 1.5, 0, 1) * Math.min(this.dimDone ? lerp(1, 0.36, clamp(this.dim.x[i], 0, 1) * (1 - hop)) : 1, speaks.has(i) ? 1 : lerp(1, 0.4, this.hush.x))
         ctx.fillStyle = hop > 0 ? css(mix(inks[n - 1], pal.tile, hop)) : inkCss[n - 1]
         const c = this.screen({ u: x, v: y })
         ctx.setTransform(m.a * base * k, 0, 0, m.d * base * k, m.e + m.a * c.x, m.f + m.d * c.y)
@@ -1107,11 +1199,46 @@ export class Renderer {
     return best
   }
 
+  /** Taps of a game that is being watched, and answers that a puzzle did not accept. */
+  private answers(now: number, seen: Seen) {
+    const { ctx, pal, camera: { s } } = this
+    if (this.ping) {
+      const t = clamp((now - this.ping.at) / 460, 0, 1)
+      ctx.globalAlpha = (1 - t) * 0.9
+      ctx.strokeStyle = css(pal.fg)
+      ctx.lineWidth = Math.max(2, s * 0.08) * (1 - 0.5 * t)
+      for (const p of this.copies(seen, [this.ping.i])) {
+        ctx.beginPath()
+        this.tile(ctx, p, s * (this.calm ? 1 : lerp(0.75, 1.5, outCubic(t))), s * lerp(this.round, 0.5, t))
+        ctx.stroke()
+      }
+      if (t >= 1) this.ping = null
+    }
+    if (this.refusal) {
+      const t = clamp((now - this.refusal.at) / 380, 0, 1)
+      const shift = this.calm ? 0 : Math.sin(t * TAU * 2.5) * (1 - t) * 0.1
+      ctx.globalAlpha = clamp((1 - t) * 5, 0, 1)
+      ctx.fillStyle = css(mix(pal.tile, pal.danger, 0.75 * (1 - t * t)))
+      for (const { u, v } of this.copies(seen, [this.refusal.i])) {
+        const c = this.screen({ u, v })
+        ctx.save()
+        ctx.translate(shift * s, 0)
+        ctx.beginPath()
+        if (this.hex) hexagon(ctx, c.x, c.y, s * 0.84, s * this.inner)
+        else this.tile(ctx, { u, v }, s * 0.84, s * this.inner)
+        ctx.fill()
+        ctx.restore()
+      }
+      if (t >= 1) this.refusal = null
+    }
+    ctx.globalAlpha = 1
+  }
+
   private hintMarks(now: number, seen: Seen) {
     const { ctx, pal, camera: { x: ox, y: oy, s } } = this
-    const { data, stage, at, box: [l, t, r, b] } = this.hint!
+    const { data, stage, at, gone, box: [l, t, r, b] } = this.hint!
     const age = now - at
-    const show = outCubic(clamp(age / 320, 0, 1))
+    const show = outCubic(clamp(age / 320, 0, 1)) * (gone ? 1 - clamp((now - gone) / 150, 0, 1) : 1)
     const beat = this.calm ? 0.5 : 0.5 + 0.5 * Math.sin(age / 260)
     const box = (p: Place, grow: number) => {
       ctx.beginPath()
@@ -1142,13 +1269,30 @@ export class Renderer {
       ctx.stroke()
     }
     if (stage >= 3) {
-      const mark = (cells: number[], safe: boolean, strength = 1) => {
+      const mark = (cells: number[], as: 'safe' | 'mine' | 'wrong', strength = 1) => {
+        const safe = as === 'safe'
         ctx.globalAlpha = show * strength
         for (const p of this.copies(seen, cells)) {
           const { x: cx, y: cy } = this.screen(p)
           box(p, lerp(1.4, 0.8 + beat * 0.08, show))
-          ctx.fillStyle = css(safe ? pal.fg : pal.bg)
+          ctx.fillStyle = css(safe ? pal.fg : as === 'mine' ? pal.danger : pal.bg)
           ctx.fill()
+          if (as === 'mine') {
+            // Red like a mine that went off, with the tile still around it: a covered cell.
+            ctx.save()
+            ctx.translate(cx, cy)
+            ctx.scale(s * 0.86, s * 0.86)
+            ctx.fillStyle = css(pal.dark ? pal.bg : [255, 255, 255])
+            this.mark(this.marks.mine, 27)
+            ctx.restore()
+            if (p.i !== this.game!.exploded) continue
+            // The one that was dug.
+            box(p, lerp(1.4, 1.02, show))
+            ctx.lineWidth = Math.max(2, s * 0.06)
+            ctx.strokeStyle = css(pal.fg)
+            ctx.stroke()
+            continue
+          }
           ctx.lineWidth = s * 0.09
           ctx.lineCap = 'round'
           ctx.strokeStyle = css(safe ? pal.bg : pal.danger)
@@ -1163,10 +1307,11 @@ export class Renderer {
         }
       }
       // What was settled before stays in sight, but steps back.
-      mark(data.known?.safe ?? [], true, 0.5)
-      mark(data.known?.mines ?? [], false, 0.6)
-      mark(data.safe, true)
-      mark([...data.mines, ...data.wrong], false)
+      mark(data.known?.safe ?? [], 'safe', 0.5)
+      mark(data.known?.mines ?? [], 'mine', 0.6)
+      mark(data.safe, 'safe')
+      mark(data.mines, 'mine')
+      mark(data.wrong, 'wrong')
     }
     ctx.globalAlpha = 1
   }
