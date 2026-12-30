@@ -128,6 +128,7 @@
               {#if l.id === 'unusual'}
                 <div class="seg kinds" role="radiogroup" aria-label="Kind of board" style:--n="4" style:--at={kinds.findIndex(([k]) => k === settings.unusual)}>
                   {#each kinds as [k, name]}<button role="radio" aria-checked={settings.unusual === k} onclick={() => choose(k)}>{name}</button>{/each}
+                  <div class="ink" aria-hidden="true">{#each kinds as [k, name] (k)}<span>{name}</span>{/each}</div>
                 </div>
               {/if}
               {#if l.id === 'custom'}
@@ -194,7 +195,7 @@
   .on .fold { grid-template-rows: 1fr; }
   .inner { overflow: hidden; min-height: 0; padding: 0 var(--pad); visibility: hidden; opacity: 0; transform: translateY(5px); transition: opacity 50ms, transform 0s 60ms, visibility 0s 60ms; }
   /* The text arrives once there is room for it, so no line is cut in half. */
-  .on .inner { overflow: visible; visibility: visible; opacity: 1; transform: none; transition: opacity 220ms var(--late, 170ms), transform 320ms var(--late, 170ms) cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s; }
+  .on .inner { overflow: visible; visibility: visible; opacity: 1; transform: none; transition: opacity 220ms var(--late, 140ms), transform 320ms var(--late, 140ms) cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s; }
   .inner p { margin: 0 0 var(--pad); line-height: 1.45; }
   .art { position: absolute; top: 12px; right: 12px; width: 84px; height: 84px; opacity: 0; transform: rotate(-60deg) scale(0.4); transition: transform 300ms, opacity 50ms; pointer-events: none; }
   .on .art { opacity: 0.22; transform: none; transition: transform var(--spring), opacity 240ms 110ms; }
@@ -206,10 +207,12 @@
   .go .icon { padding: 0; width: var(--h); display: grid; place-items: center; }
   .inner:has(.sliders) { --late: 220ms; }
   .kinds { margin: 0 calc(-0.25 * var(--pad)) 12px; background: color-mix(in srgb, var(--on-tile) 15%, transparent); }
-  /* The words change colour when the highlight is under them, never on the bare card. */
-  .kinds::before { background: var(--on-tile); transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-  .kinds button { height: 38px; padding: 0; font-size: 14px; transition: color 90ms 60ms; }
-  .kinds button[aria-checked='true'] { color: var(--tile); }
+  /* The highlight is a window onto a second row of the same words in the other colours. It cuts
+     through a letter as it passes, so every part of every word can be read at any moment. */
+  .kinds::before { display: none; }
+  .ink { position: absolute; inset: 3px; display: grid; grid-template-columns: repeat(var(--n), 1fr); place-items: center; pointer-events: none; font-size: 14px; font-weight: 600; background: var(--on-tile); color: var(--tile); clip-path: inset(0 calc((var(--n) - 1 - var(--at)) * 100% / var(--n)) 0 calc(var(--at) * 100% / var(--n)) round var(--r-s)); transition: clip-path 300ms cubic-bezier(0.3, 0.7, 0.2, 1); }
+  .kinds button { height: 38px; padding: 0; font-size: 14px; }
+  .kinds button[aria-checked='true'] { color: inherit; }
   .sliders { margin: -4px 0 var(--pad); }
   .sliders label { display: grid; grid-template-columns: 52px 1fr 32px; gap: 12px; align-items: center; height: 44px; }
   .sliders b { text-align: right; }

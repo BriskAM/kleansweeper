@@ -24,7 +24,7 @@ const FONT = '"Figtree Variable", system-ui, sans-serif'
 const SHOW_MS = 520
 const HIDE_MS = 220
 /** One board turning into the next. */
-const TURN_MS = 340
+const TURN_MS = 360
 
 export class Renderer {
   readonly camera = new Camera(1, 1)
@@ -83,9 +83,9 @@ export class Renderer {
   private late = new Uint8Array(0)
   private win: { at: number; origin: number; step: number } | null = null
   private blast: { at: number; origin: number; from: Place; undo?: number } | null = null
-  private hint: { data: Hint; stage: number; at: number; box: [number, number, number, number]; gone?: number } | null = null
+  private hint: { data: Hint; stage: number; at: number; box: [number, number, number, number]; gone?: number; next: boolean } | null = null
   /** A picture of the last board, which fades out over the new one. */
-  private ghost: { image: HTMLCanvasElement; x: number; y: number; s: number; follows: boolean; t: number } | null = null
+  private ghost: { image: HTMLCanvasElement; x: number; y: number; s: number; follows: boolean; slides: boolean; t: number } | null = null
   /** How far the numbers step back that have nothing to do with an explanation. */
   private hush = { x: 0, to: 0 }
   /** A tap in a game that is being watched, and a tap that a puzzle did not accept. */
@@ -197,8 +197,9 @@ export class Renderer {
   /**
    * Go from this board straight to the next one. The board as it is now fades out over whatever is
    * loaded after this call. When both have the same size the view stays, so tiles turn in place.
+   * With `slides` the old board leaves to the left before the next one comes, like a page.
    */
-  turn(run: () => void) {
+  turn(run: () => void, slides = false) {
     const { camera: cam, canvas, game } = this
     const { x, y, s } = cam
     if (!this.calm && game) {
@@ -206,11 +207,11 @@ export class Renderer {
       image.width = canvas.width
       image.height = canvas.height
       image.getContext('2d')!.drawImage(canvas, 0, 0)
-      this.ghost = { image, x, y, s, follows: false, t: 0 }
+      this.ghost = { image, x, y, s, follows: false, slides, t: 0 }
     }
     run()
     const next = this.game
-    if (!game || !next || next.w !== game.w || next.h !== game.h || next.grid.kind !== game.grid.kind) return
+    if (slides || !game || !next || next.w !== game.w || next.h !== game.h || next.grid.kind !== game.grid.kind) return
     if (this.ghost) this.ghost.follows = true
     Object.assign(cam, { x, y, s })
     cam.glideFit(performance.now(), this.calm ? 0 : 420)
@@ -404,7 +405,7 @@ export class Renderer {
       const all = [...data.sources, ...data.wrong, ...data.safe, ...data.mines]
       // Everything is placed around the same copy, or the frame and the view could end up a lap apart.
       const from = this.find(all[0])
-      this.hint = { data, stage, at: performance.now(), box: this.around(data.sources.length && stage < 3 ? data.sources : all, from) }
+      this.hint = { data, stage, at: performance.now(), next: !!this.hint && !this.hint.gone && this.hint.stage === stage, box: this.around(data.sources.length && stage < 3 ? data.sources : all, from) }
       this.camera.revealBox(performance.now(), this.calm ? 0 : 420, least, ...this.around(all, from))
     } else if (this.calm) this.hint = null
     else if (this.hint) this.hint.gone ??= performance.now()
@@ -549,16 +550,25 @@ export class Renderer {
     cam.s = s * k
     cam.x = m.x + (x - m.x) * k
     cam.y = m.y + (y - m.y) * k
+    const { ghost } = this
+    const turned = ghost ? clamp(ghost.t / TURN_MS, 0, 1) : 1
+    const arrived = ghost?.slides ? outCubic(clamp((turned - 0.3) / 0.7, 0, 1)) : 1
+    cam.x += (1 - arrived) * 36
     this.board(now, g)
     cam.x = x
     cam.y = y
     cam.s = s
-    const { ghost } = this
     if (ghost) {
       const f = ghost.follows ? s / ghost.s : 1
+      const out = ghost.slides ? clamp(turned / 0.42, 0, 1) : 0
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
-      ctx.globalAlpha = 1 - easeInOut(clamp(ghost.t / TURN_MS, 0, 1))
-      ctx.drawImage(ghost.image, ghost.follows ? x - ghost.x * f : 0, ghost.follows ? y - ghost.y * f : 0, cam.vw * f, cam.vh * f)
+      if (ghost.slides) {
+        ctx.globalAlpha = 1 - arrived
+        ctx.fillStyle = css(pal.bg)
+        ctx.fillRect(0, 0, cam.vw, cam.vh)
+      }
+      ctx.globalAlpha = 1 - (ghost.slides ? out : easeInOut(turned))
+      ctx.drawImage(ghost.image, ghost.follows ? x - ghost.x * f : -36 * out * out, ghost.follows ? y - ghost.y * f : 0, cam.vw * f, cam.vh * f)
       ctx.globalAlpha = 1
     }
     if (a >= 1) return
@@ -704,7 +714,7 @@ export class Renderer {
         // Half an arrow at the edge of the screen would only look broken.
         if (y + (v - 0.4) * s < 0 || y + (v + 0.4) * s > this.camera.vh) continue
         for (const d of [-1, 1]) {
-          const cx = x + (u + d * 0.2) * s, cy = y + v * s, tip = cy + d * s * 0.27, wing = s * 0.13
+          const cx = x + (u + d * 0.3) * s, cy = y + v * s, tip = cy + d * s * 0.27, wing = s * 0.13
           ctx.moveTo(cx, cy - d * s * 0.27)
           ctx.lineTo(cx, tip)
           ctx.moveTo(cx - wing, tip - d * wing)
@@ -719,21 +729,34 @@ export class Renderer {
   private veil() {
     const { ctx, pal, camera: { s, w, h, vw, vh, middle, wrap } } = this
     const fade = s * 1.35
-    const strip = (from: number, dir: number, across: boolean) => {
-      const to = from + dir * fade
-      const g = across ? ctx.createLinearGradient(from, 0, to, 0) : ctx.createLinearGradient(0, from, 0, to)
+    const soft = (g: CanvasGradient) => {
       g.addColorStop(0, css(pal.bg, 0))
       g.addColorStop(0.3, css(pal.bg, 0.5))
       g.addColorStop(1, css(pal.bg))
-      ctx.fillStyle = g
-      const end = dir < 0 ? 0 : across ? vw : vh
-      const a = Math.min(from, end), len = Math.abs(end - from)
-      if (dir < 0 ? from <= 0 : from >= end) return
-      if (across) ctx.fillRect(a, 0, len, vh)
-      else ctx.fillRect(0, a, vw, len)
+      return g
     }
-    if (wrap.x) for (const d of [-1, 1]) strip(middle.x + (d * w * s) / 2, d, true)
-    if (wrap.y) for (const d of [-1, 1]) strip(middle.y + (d * h * s) / 2, d, false)
+    // On whole pixels, so the strips and the corners between them meet without a line.
+    const px = (v: number) => Math.round(v * this.dpr) / this.dpr
+    const l = wrap.x ? px(middle.x - (w * s) / 2) : 0, r = wrap.x ? px(middle.x + (w * s) / 2) : vw
+    const t = wrap.y ? px(middle.y - (h * s) / 2) : 0, b = wrap.y ? px(middle.y + (h * s) / 2) : vh
+    const fill = (style: CanvasGradient, x0: number, y0: number, x1: number, y1: number) => {
+      if (x1 <= x0 || y1 <= y0) return
+      ctx.fillStyle = style
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0)
+    }
+    const top = Math.max(0, t), bottom = Math.min(vh, b), left = Math.max(0, l), right = Math.min(vw, r)
+    if (wrap.x) {
+      fill(soft(ctx.createLinearGradient(l, 0, l - fade, 0)), 0, top, l, bottom)
+      fill(soft(ctx.createLinearGradient(r, 0, r + fade, 0)), r, top, vw, bottom)
+    }
+    if (!wrap.y) return
+    fill(soft(ctx.createLinearGradient(0, t, 0, t - fade)), left, 0, right, t)
+    fill(soft(ctx.createLinearGradient(0, b, 0, b + fade)), left, b, right, vh)
+    const corner = (x: number, y: number) => soft(ctx.createRadialGradient(x, y, 0, x, y, fade))
+    fill(corner(l, t), 0, 0, l, t)
+    fill(corner(r, t), r, 0, vw, t)
+    fill(corner(l, b), 0, b, l, vh)
+    fill(corner(r, b), r, b, vw, vh)
   }
 
   /** The tiles and flags of a board of hexagons. */
@@ -1244,7 +1267,7 @@ export class Renderer {
 
   private hintMarks(now: number, seen: Seen) {
     const { ctx, pal, camera: { x: ox, y: oy, s } } = this
-    const { data, stage, at, gone, box: [l, t, r, b] } = this.hint!
+    const { data, stage, at, gone, next, box: [l, t, r, b] } = this.hint!
     const age = now - at
     const show = outCubic(clamp(age / 320, 0, 1)) * (gone ? 1 - clamp((now - gone) / 150, 0, 1) : 1)
     const beat = this.calm ? 0.5 : 0.5 + 0.5 * Math.sin(age / 260)
@@ -1278,11 +1301,13 @@ export class Renderer {
     }
     if (stage >= 3) {
       const mark = (cells: number[], as: 'safe' | 'mine' | 'wrong', strength = 1) => {
+        // Marks of the step before are already there, so they only step back.
+        const stays = next && strength < 1
         const safe = as === 'safe'
-        ctx.globalAlpha = show * strength
+        ctx.globalAlpha = stays ? lerp(1, strength, show) * (gone ? show : 1) : show * strength
         for (const p of this.copies(seen, cells)) {
           const { x: cx, y: cy } = this.screen(p)
-          box(p, lerp(1.4, 0.8 + beat * 0.08, show))
+          box(p, lerp(stays ? 0.84 : 1.4, 0.8 + beat * 0.08, show))
           ctx.fillStyle = css(safe ? pal.fg : as === 'mine' ? pal.danger : pal.bg)
           ctx.fill()
           if (as === 'mine') {
@@ -1320,6 +1345,17 @@ export class Renderer {
       mark(data.safe, 'safe')
       mark(data.mines, 'mine')
       mark(data.wrong, 'wrong')
+      // Where the game was lost, also when this explanation is about another place.
+      const { exploded } = this.game!
+      if (exploded !== null && ![...data.mines, ...(data.known?.mines ?? [])].includes(exploded)) {
+        ctx.globalAlpha = show
+        ctx.lineWidth = Math.max(2, s * 0.07)
+        ctx.strokeStyle = css(pal.danger)
+        for (const p of this.copies(seen, [exploded])) {
+          box(p, 0.8)
+          ctx.stroke()
+        }
+      }
     }
     ctx.globalAlpha = 1
   }
