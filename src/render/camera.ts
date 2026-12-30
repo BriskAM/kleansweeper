@@ -39,7 +39,10 @@ export class Camera {
   fitSize() {
     const a = this.area
     // A board that repeats shows one more cell on each side, so its edges can be read.
-    return Math.min(a.w / (this.w + (this.wrap.x ? 2 : 0)), a.h / (this.h + (this.wrap.y ? 2 : 0)), 68)
+    const s = Math.min(a.w / (this.w + (this.wrap.x ? 2 : 0)), a.h / (this.h + (this.wrap.y ? 2 : 0)), 68)
+    // The arrows of a twisted board stand above and below it. They get room unless the cells would be hard to hit.
+    const airy = this.wrap.x && !this.wrap.y ? Math.min(s, a.h / (this.h + 2)) : s
+    return airy >= Math.min(s, this.comfort) ? airy : s
   }
 
   /** As far out as you can go: the whole board at half its size, with space around it. */

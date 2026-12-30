@@ -1042,7 +1042,7 @@
   {#if scene === 'learn' && lesson && lessonStep}
     <div class="card hint low" bind:this={hintCard} tabindex="-1" {@attach takeFocus} in:fly|global={{ y: ms(28), duration: ms(280), delay: ms(lag), easing: cubicOut }} out:fly|global={{ y: ms(28), duration: ms(150), easing: cubicIn }}>
       <h2>{lessonAt ? 'Then' : 'Just before the mine'}{#if lesson.steps.length > 1}<small>{lessonAt + 1} of {lesson.steps.length}</small>{/if}</h2>
-      <p>{lessonStep.why} {lessonStep.result}{#if ringed} You dug the one with the ring.{/if}</p>
+      <p>{lessonStep.why} {lessonStep.result}{#if ringed} You dug the outlined one.{/if}</p>
       <div>
         <button class="btn" onclick={toResult}>Done</button>
         {#if lessonAt < lesson.steps.length - 1}<button class="btn solid" onclick={() => { lessonAt++; showStep() }}>Next</button>
@@ -1216,7 +1216,7 @@
   :global(.calm) .film .now { animation: none; }
   @keyframes think { to { transform: scaleY(1.5); } }
 
-  .toast { position: fixed; z-index: 20; top: calc(var(--safe-top) + 72px); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 2 * var(--g)); box-sizing: border-box; background: var(--fg); color: var(--bg); padding: 12px 16px; border-radius: var(--r-m); font-weight: 550; text-align: center; }
+  .toast { position: fixed; pointer-events: none; text-wrap: balance; z-index: 20; top: calc(var(--safe-top) + 72px); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 2 * var(--g)); box-sizing: border-box; background: var(--fg); color: var(--bg); padding: 12px 16px; border-radius: var(--r-m); font-weight: 550; text-align: center; }
 
   /* PC, landscape tablets and phones on their side: one rail, with every icon on the same vertical line. */
   @media (min-width: 860px), (orientation: landscape) and (max-height: 500px) {
@@ -1229,6 +1229,7 @@
     .whole { order: 4; }
     .facts { order: 3; grid-column: 1 / 3; flex-direction: column; gap: 12px; padding-left: 11px; }
     .facts span { height: 22px; }
+    .toast { left: calc(50% + 70px); max-width: calc(100% - 140px - 3 * var(--g)); }
     .dock { flex-direction: column; bottom: calc(var(--safe-bottom) + var(--g)); }
     .modes { grid-template-columns: 1fr; flex: none; background: var(--raise); padding: 3px; --x: 0; --y: var(--at); }
     .modes::before { inset: 3px 3px auto; width: auto; border-radius: var(--r-s); height: calc((100% - 6px) / 2); }

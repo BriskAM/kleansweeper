@@ -52,7 +52,7 @@ export function describe(grid: Grid, cells: Int8Array, s: Step): Hint {
 }
 
 function result(s: Step): string {
-  if (s.safe.length && s.mines.length) return 'The ringed cells are safe. The crossed cells are mines.'
+  if (s.safe.length && s.mines.length) return `${many(s.safe.length, 'The cell with a circle is', 'The cells with a circle are')} safe. ${many(s.mines.length, 'The red cell is a mine.', 'The red cells are mines.')}`
   if (s.safe.length) return many(s.safe.length, 'This cell is safe to dig.', `These ${s.safe.length} cells are safe to dig.`)
   return many(s.mines.length, 'This cell is a mine. Flag it.', `These ${s.mines.length} cells are mines. Flag them.`)
 }

@@ -700,7 +700,9 @@ export class Renderer {
     ctx.lineJoin = 'round'
     ctx.beginPath()
     for (let u = Math.ceil(x0 / g.w) * g.w; u <= x1 + 1; u += g.w)
-      for (const v of [-0.6, g.h + 0.6])
+      for (const v of [-0.6, g.h + 0.6]) {
+        // Half an arrow at the edge of the screen would only look broken.
+        if (y + (v - 0.4) * s < 0 || y + (v + 0.4) * s > this.camera.vh) continue
         for (const d of [-1, 1]) {
           const cx = x + (u + d * 0.2) * s, cy = y + v * s, tip = cy + d * s * 0.27, wing = s * 0.13
           ctx.moveTo(cx, cy - d * s * 0.27)
@@ -709,6 +711,7 @@ export class Renderer {
           ctx.lineTo(cx, tip)
           ctx.lineTo(cx + wing, tip - d * wing)
         }
+      }
     ctx.stroke()
   }
 
