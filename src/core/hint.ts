@@ -1,4 +1,5 @@
 import { FLAG, OPEN, type Game } from './game'
+import type { Grid } from './grid'
 import { deduce, MINE, shrinkProof, UNKNOWN, type Step } from './solver'
 
 export interface Hint {
@@ -7,6 +8,8 @@ export interface Hint {
   mines: number[]
   /** Flags that sit on safe cells. */
   wrong: number[]
+  /** Cells that earlier steps have already settled. */
+  known?: { safe: number[]; mines: number[] }
   why: string
   result: string
 }
@@ -34,14 +37,18 @@ export function findHint(g: Game, focus: number | null): Hint | null {
   const dist = (s: Step) => {
     if (focus === null) return 0
     const c = s.safe[0] ?? s.mines[0]
-    return Math.hypot((c % g.w) - (focus % g.w), Math.floor(c / g.w) - Math.floor(focus / g.w))
+    return g.grid.gap(c, focus)
   }
-  const steps = deduce(cells, g.w, g.h, g.mines, g.hole)
+  const steps = deduce(cells, g.grid, g.mines)
   if (!steps.length) return null
   // A cell you can open beats a mine you can flag, then closest to the last move.
   steps.sort((a, b) => Number(!a.safe.length) - Number(!b.safe.length) || dist(a) - dist(b))
-  const s = shrinkProof(cells, g.w, g.h, steps[0], g.hole)
-  return { sources: s.sources, safe: s.safe, mines: s.mines, wrong: [], why: explain(g, cells, s), result: result(s) }
+  return describe(g.grid, cells, shrinkProof(cells, g.grid, steps[0]))
+}
+
+/** Puts one deduction into words. `cells` is the board as it was before that deduction. */
+export function describe(grid: Grid, cells: Int8Array, s: Step): Hint {
+  return { sources: s.sources, safe: s.safe, mines: s.mines, wrong: [], why: explain(grid, cells, s), result: result(s) }
 }
 
 function result(s: Step): string {
@@ -50,19 +57,24 @@ function result(s: Step): string {
   return many(s.mines.length, 'This cell is a mine. Flag it.', `These ${s.mines.length} cells are mines. Flag them.`)
 }
 
-function explain(g: Game, cells: Int8Array, s: Step): string {
+function explain({ near }: Grid, cells: Int8Array, s: Step): string {
   if (s.kind === 'single') {
     const n = cells[s.sources[0]]
     if (s.safe.length) return `This ${n} already touches ${n} ${many(n, 'mine', 'mines')}, so nothing else around it can be one.`
-    const known = g.near[s.sources[0]].filter((j) => cells[j] === MINE).length
+    const known = near[s.sources[0]].filter((j) => cells[j] === MINE).length
     const left = n - known
     return `This ${n} still needs ${left} ${many(left, 'mine', 'mines')}, and it has exactly ${left} hidden ${many(left, 'cell', 'cells')} left.`
   }
   if (s.kind === 'pair') {
+    // `b` needs more mines than `a`, by exactly as many cells as only `b` touches.
     const [a, b] = s.sources
-    return `Compare this ${cells[a]} and ${cells[b]}. They share hidden cells, and the mines they still need decide what is in the cells they do not share.`
+    const hidden = (i: number) => near[i].filter((j) => cells[j] === UNKNOWN)
+    const need = cells[a] - near[a].filter((j) => cells[j] === MINE).length
+    const extra = hidden(b).filter((j) => !near[a].includes(j)).length
+    if (!extra) return `These two numbers both still need ${need}. Every hidden cell of the ${cells[b]} also touches the other number, so the mines are all there and the rest are safe.`
+    return `One of these numbers needs ${extra} more ${many(extra, 'mine', 'mines')} than the other, and only ${extra} of its hidden cells ${many(extra, 'is', 'are')} out of the other's reach. So the extra ${many(extra, 'mine is', 'mines are')} there${s.safe.length ? ', and the cells only the other one touches are safe' : ''}.`
   }
   if (s.kind === 'cases')
-    return `Look at these ${s.sources.length} numbers together. Every arrangement of mines that fits them gives the same answer for one cell.`
+    return `Look at these ${s.sources.length} numbers together. ${s.safe.length ? 'With a mine in one of the cells next to them' : 'Without a mine in one of the cells next to them'}, they could not all be right.`
   return 'Count the mines that are left. Only some arrangements use exactly that many.'
 }

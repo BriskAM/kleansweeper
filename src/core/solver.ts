@@ -1,7 +1,9 @@
-import { neighbours } from './grid'
+import type { Grid } from './grid'
 
 export const UNKNOWN = -1
 export const MINE = -2
+/** Known to be safe, but not opened yet, so its number is not known. */
+export const SAFE = -3
 
 export type StepKind = 'single' | 'pair' | 'cases' | 'count'
 
@@ -26,11 +28,10 @@ const EFFORT: Record<StepKind, number> = { single: 0, pair: 1, cases: 4, count: 
 
 /**
  * Finds what can be proved from the visible board. `cells` holds 0-8 for open
- * numbers, UNKNOWN for hidden cells and MINE for known mines. The simplest kind
+ * numbers, UNKNOWN for hidden cells, and MINE or SAFE for hidden cells that are already proved. The simplest kind
  * of reasoning that finds something wins, so hints stay as easy as possible.
  */
-export function deduce(cells: Int8Array, w: number, h: number, mines: number, hole?: Uint8Array): Step[] {
-  const near = neighbours(w, h, hole)
+export function deduce(cells: Int8Array, { near }: Grid, mines: number): Step[] {
   const cons: Constraint[] = []
   for (let i = 0; i < cells.length; i++) {
     if (cells[i] < 0) continue
@@ -53,14 +54,15 @@ export function deduce(cells: Int8Array, w: number, h: number, mines: number, ho
   const byCell = new Map<number, Constraint>()
   for (const c of cons) byCell.set(c.cell, c)
   for (const a of cons) {
-    const ax = a.cell % w
-    const ay = (a.cell / w) | 0
-    for (let y = Math.max(0, ay - 2); y <= Math.min(h - 1, ay + 2); y++)
-      for (let x = Math.max(0, ax - 2); x <= Math.min(w - 1, ax + 2); x++) {
-        const b = byCell.get(y * w + x)
-        if (!b || b === a) continue
+    // Only numbers that look at the same hidden cell can say something about each other.
+    const met = new Set([a.cell])
+    for (const u of a.unknown)
+      for (const j of near[u]) {
+        const b = byCell.get(j)
+        if (!b || met.has(j)) continue
+        met.add(j)
         const onlyB = b.unknown.filter((c) => !a.unknown.includes(c))
-        if (onlyB.length === b.unknown.length || b.need - a.need !== onlyB.length) continue
+        if (b.need - a.need !== onlyB.length) continue
         const onlyA = a.unknown.filter((c) => !b.unknown.includes(c))
         if (onlyA.length || onlyB.length)
           steps.push({ kind: 'pair', sources: [a.cell, b.cell], safe: onlyA, mines: onlyB })
@@ -213,12 +215,10 @@ function byCases(cells: Int8Array, cons: Constraint[], mines: number): Step[] {
 }
 
 /** Cuts a long proof down to the few numbers that are really needed for one cell. */
-export function shrinkProof(cells: Int8Array, w: number, h: number, step: Step, hole?: Uint8Array): Step {
+export function shrinkProof(cells: Int8Array, { near, gap }: Grid, step: Step, target = step.safe[0] ?? step.mines[0]): Step {
   if (step.kind !== 'cases') return step
-  const isSafe = step.safe.length > 0
-  const target = isSafe ? step.safe[0] : step.mines[0]
-  const near = neighbours(w, h, hole)
-  const far = (i: number) => Math.hypot((i % w) - (target % w), ((i / w) | 0) - ((target / w) | 0))
+  const isSafe = step.safe.includes(target)
+  const far = (i: number) => gap(i, target)
   const all = [...step.sources].sort((a, b) => far(a) - far(b)).map((cell): Constraint => {
     let need = cells[cell]
     const unknown: number[] = []
@@ -246,8 +246,8 @@ export function shrinkProof(cells: Int8Array, w: number, h: number, step: Step, 
 }
 
 /** Plays a board from `first` using logic only. Returns the final view of the board. */
-export function solve(mineMap: Uint8Array, w: number, h: number, first: number, hole?: Uint8Array) {
-  const near = neighbours(w, h, hole)
+export function solve(mineMap: Uint8Array, grid: Grid, first: number, hole?: Uint8Array) {
+  const { near } = grid
   let mines = 0
   for (const m of mineMap) mines += m
   const cells = new Int8Array(mineMap.length).fill(UNKNOWN)
@@ -274,7 +274,7 @@ export function solve(mineMap: Uint8Array, w: number, h: number, first: number, 
   let effort = 0
   open(first)
   while (left) {
-    const steps = deduce(cells, w, h, mines, hole)
+    const steps = deduce(cells, grid, mines)
     if (!steps.length) break
     effort += EFFORT[steps[0].kind]
     for (const s of steps) {

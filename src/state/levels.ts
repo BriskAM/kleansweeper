@@ -2,7 +2,7 @@ import type { Config } from '../core/game'
 import type { Challenge } from '../core/generate'
 import { makeShape } from '../core/shape'
 
-export type LevelId = 'easy' | 'medium' | 'hard' | 'extreme' | 'irregular' | 'daily' | 'custom' | 'shared'
+export type LevelId = 'easy' | 'medium' | 'hard' | 'extreme' | 'irregular' | 'hex' | 'torus' | 'mobius' | 'daily' | 'custom' | 'shared'
 export interface Level extends Config { id: LevelId; name: string; challenge: Challenge }
 
 /** Sizes are given for a tall screen. Wide screens get them turned. */
@@ -13,9 +13,15 @@ export const LEVELS: Level[] = [
   { id: 'extreme', name: 'Extreme', w: 24, h: 40, mines: 200, challenge: 'tricky' },
   // The mines of these two depend on the shape. They are narrow, so a phone shows the whole shape at once.
   { id: 'irregular', name: 'Irregular', w: 11, h: 15, mines: 0, challenge: 'any' },
+  { id: 'hex', name: 'Hexagons', w: 10, h: 14, mines: 28, challenge: 'any', grid: 'hex' },
+  { id: 'torus', name: 'Endless', w: 9, h: 13, mines: 22, challenge: 'any', grid: 'torus' },
+  { id: 'mobius', name: 'Möbius', w: 9, h: 13, mines: 22, challenge: 'any', grid: 'mobius' },
   { id: 'daily', name: 'Daily', w: 11, h: 15, mines: 0, challenge: 'any' },
   { id: 'custom', name: 'Custom', w: 12, h: 20, mines: 40, challenge: 'any' },
 ]
+
+/** These share one card on the menu. */
+export const UNUSUAL: LevelId[] = ['irregular', 'hex', 'torus', 'mobius']
 
 export const maxMines = (w: number, h: number) => Math.floor(w * h * 0.3)
 

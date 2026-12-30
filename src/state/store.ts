@@ -1,9 +1,11 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { Config, Snapshot } from '../core/game'
+import { KINDS } from '../core/grid'
+import type { Move } from '../core/replay'
 import type { View } from '../render/camera'
 import type { Appearance } from '../render/themes'
 import { STARTING_HINTS } from './economy'
-import { LEVELS, type LevelId } from './levels'
+import { LEVELS, UNUSUAL, type LevelId } from './levels'
 
 export type Mode = 'fair' | 'classic'
 
@@ -19,13 +21,18 @@ export interface Settings {
   /** Corner radius of the board, as a share of one tile. */
   corners: number
   freeHints: boolean
-  level: LevelId
+  /** What is chosen on the menu. Practice is not a board, so it is not a level. */
+  level: LevelId | 'practice'
+  /** Which of the unusual boards was looked at last. */
+  unusual: LevelId
   mode: Mode
   custom: Config
   autoFlag: boolean
   dimDone: boolean
   haptics: boolean
   calm: boolean
+  /** Kinds of board that were explained once. */
+  met: string[]
   /** Goes up when a default changes for people who already play. */
   rev: number
 }
@@ -42,6 +49,8 @@ export interface SavedGame {
   first: number
   /** Which daily board this is. */
   day?: string
+  /** Every move so far, for watching the game again. Older saves do not have it. */
+  moves?: Move[]
   /** Where the player was looking. Older saves do not have it. */
   view?: View
 }
@@ -60,8 +69,8 @@ export type Records = Record<string, Record_>
 
 const DEFAULTS: Settings = {
   theme: 'pool', appearance: 'auto', own: { bg: '#1c2433', tile: '#7be0c3', fg: '#f4f7fb' }, mine: 'naval', flag: 'pennant',
-  colourNumbers: false, gridLines: true, corners: 0.22, freeHints: false, level: 'easy', mode: 'fair', custom: { w: 12, h: 20, mines: 40 },
-  autoFlag: false, dimDone: true, haptics: true, calm: false, rev: 1,
+  colourNumbers: false, gridLines: true, corners: 0.22, freeHints: false, level: 'easy', unusual: 'irregular', mode: 'fair', custom: { w: 12, h: 20, mines: 40 },
+  autoFlag: false, dimDone: true, haptics: true, calm: false, met: [], rev: 1,
 }
 const KEY = 'kleansweeper.settings'
 
@@ -71,7 +80,9 @@ export function loadSettings(): Settings {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}')
     // Flagging from numbers used to be on for everyone, so an old "on" was not a choice.
     if (!saved.rev) delete saved.autoFlag
-    return { ...DEFAULTS, ...saved, rev: DEFAULTS.rev }
+    const s: Settings = { ...DEFAULTS, ...saved, rev: DEFAULTS.rev }
+    if (UNUSUAL.includes(s.level as LevelId)) s.unusual = s.level as LevelId
+    return s
   } catch {
     return { ...DEFAULTS }
   }
@@ -132,16 +143,35 @@ export function saveDaily(d: Daily) {
     // Private windows can refuse storage. The game still works.
   }
 }
+/** How many puzzles of each topic are solved, in order. */
+export type Practice = Record<string, number>
+const PRACTICE = 'kleansweeper.practice'
+export function loadPractice(): Practice {
+  try {
+    const p = JSON.parse(localStorage.getItem(PRACTICE) ?? '{}')
+    return p && typeof p === 'object' ? cleanPractice(p) : {}
+  } catch {
+    return {}
+  }
+}
+const cleanPractice = (p: object): Practice => Object.fromEntries(Object.entries(p).filter(([, n]) => Number.isInteger(n) && n >= 0 && n <= 99))
+export function savePractice(p: Practice) {
+  try {
+    localStorage.setItem(PRACTICE, JSON.stringify(p))
+  } catch {
+    // Private windows can refuse storage. The game still works.
+  }
+}
 export const loadWallet = async () => ((await quietly((d) => d.get('kv', 'wallet'))) as number | undefined) ?? STARTING_HINTS
 export const saveWallet = (tenths: number) => quietly((d) => d.put('kv', tenths, 'wallet'))
 export const loadRecords = async () => ((await quietly((d) => d.get('kv', 'records'))) as Records | undefined) ?? {}
 export const saveRecords = (r: Records) => quietly((d) => d.put('kv', r, 'records'))
 
-export function exportProgress(settings: Settings, records: Records, wallet: number, sessions: Sessions) {
+export function exportProgress(settings: Settings, records: Records, wallet: number, sessions: Sessions, practice: Practice) {
   const games = Object.values(sessions).filter((s) => s).map((s) => ({
     ...s, board: { ...s.board, mineMap: [...(s.board.mineMap ?? [])], state: [...s.board.state], ...(s.board.hole && { hole: [...s.board.hole] }) },
   }))
-  const file = new Blob([JSON.stringify({ app: 'kleansweeper', version: 1, settings, records, wallet, games })], { type: 'application/json' })
+  const file = new Blob([JSON.stringify({ app: 'kleansweeper', version: 1, settings, records, wallet, practice, games })], { type: 'application/json' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(file)
   a.download = 'kleansweeper-save.json'
@@ -158,20 +188,22 @@ function parseGame(s: SavedGame): SavedGame {
   const mineMap = Uint8Array.from(s.board.mineMap ?? [])
   const state = Uint8Array.from(s.board.state)
   const hole = s.board.hole && Uint8Array.from(s.board.hole)
+  const { grid } = s.board
   const whole = !hole || (hole.length === w * h && hole.every((v, i) => v === 0 || (v === 1 && state[i] === 1 && !mineMap[i])))
-  const ok = whole && SLOTS.includes(s.level) && [w, h, mines, s.seconds, s.hints, s.first].every(count) && w <= 60 && h <= 60 &&
+  const ok = whole && (grid === undefined || (KINDS.includes(grid) && !hole)) && SLOTS.includes(s.level) && [w, h, mines, s.seconds, s.hints, s.first].every(count) && w <= 60 && h <= 60 &&
     mineMap.length === w * h && state.length === w * h && s.first < w * h &&
     mineMap.every((m) => m <= 1) && state.every((v) => v <= 2) &&
     mineMap.reduce((a, b) => a + b, 0) === mines && !state.some((v, i) => v === 1 && mineMap[i])
   if (!ok) throw new Error('Damaged paused game')
   return {
-    board: { w, h, mines, mineMap, state, status: 'playing', exploded: null, ...(hole && { hole, shape: String(s.board.shape ?? '').slice(0, 20) || undefined }) },
+    board: { w, h, mines, mineMap, state, status: 'playing', exploded: null, ...(grid && { grid }), ...(hole && { hole, shape: String(s.board.shape ?? '').slice(0, 20) || undefined }) },
     level: s.level, mode: s.mode === 'classic' ? 'classic' : 'fair', seconds: s.seconds, hints: s.hints, replay: !!s.replay, first: s.first,
     ...(typeof s.day === 'string' && { day: s.day }),
+    ...(Array.isArray(s.moves) && s.moves.every((m) => Array.isArray(m) && m.length === 3 && m.every(count) && m[0] < 4 && m[1] < w * h) && { moves: s.moves }),
   }
 }
 
-export function parseProgress(text: string): { records: Records; wallet: number; sessions: Sessions } {
+export function parseProgress(text: string): { records: Records; wallet: number; sessions: Sessions; practice: Practice } {
   const data = JSON.parse(text)
   if (data?.app !== 'kleansweeper' || typeof data.records !== 'object' || !data.records) throw new Error('Not a progress file')
   const out: Records = {}
@@ -183,5 +215,5 @@ export function parseProgress(text: string): { records: Records; wallet: number;
   if (!Number.isInteger(data.wallet) || data.wallet < 0) throw new Error('Damaged progress file')
   const sessions: Sessions = {}
   for (const g of (data.games ?? []) as SavedGame[]) sessions[g.level] = parseGame(g)
-  return { records: out, wallet: data.wallet, sessions }
+  return { records: out, wallet: data.wallet, sessions, practice: cleanPractice(data.practice ?? {}) }
 }

@@ -334,7 +334,8 @@ const winNow = (page: import('@playwright/test').Page) => page.evaluate(() => {
 
 test('irregular: the menu shows the shape, taps outside do nothing, and the board survives a reload', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: /^Irregular/ }).click()
+  await page.getByRole('button', { name: /^Unusual/ }).click()
+  await page.getByRole('radio', { name: 'Shapes' }).click()
   await expect(page.locator('.on .art path')).toHaveCount(1)
   await page.locator('.on').getByRole('button', { name: 'Play', exact: true }).click()
   await page.waitForFunction(() => (window as any).ks.game())
@@ -365,7 +366,7 @@ test('daily: opens by itself, pays once, and remembers that it is done', async (
   await settle(page)
   const map = (await look(page)).mines!.join('')
   for (let i = (await winNow(page))[0]; i !== undefined; i = (await winNow(page))[0]) {
-    await page.evaluate((i) => { const w = (window as any).ks; w.r.camera.reveal(performance.now(), 0, i % w.game().w, Math.floor(i / w.game().w)); w.r.wake() }, i)
+    await page.evaluate((i) => { const w = (window as any).ks; const at = w.r.find(i); w.r.camera.reveal(performance.now(), 0, at.x, at.y); w.r.wake() }, i)
     await page.touchscreen.tap(...(await spot(page, i)))
   }
   await expect(page.getByText('You earned 1 hint.')).toBeVisible()
@@ -450,4 +451,184 @@ test('zooming out past the whole board stays, and a tap on tiny tiles goes close
   await page.waitForFunction(() => (window as any).ks.game())
   await settle(page)
   expect((await cam()).size).toBeCloseTo(0.5, 1)
+})
+
+const unusual = async (page: import('@playwright/test').Page, kind: string) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Unusual/ }).click()
+  await page.getByRole('radio', { name: kind }).click()
+  await page.locator('.on').getByRole('button', { name: 'Play', exact: true }).click()
+  await page.waitForFunction(() => (window as any).ks.game())
+  await settle(page)
+}
+/** Brings a cell into view and taps it, like a person who pans first. */
+const tapCell = async (page: import('@playwright/test').Page, i: number) => {
+  await page.evaluate((i) => { const { r } = (window as any).ks, at = r.find(i); r.camera.reveal(performance.now(), 0, at.x, at.y); r.wake() }, i)
+  await page.touchscreen.tap(...(await spot(page, i)))
+}
+const clear = async (page: import('@playwright/test').Page) => {
+  for (let i = (await winNow(page))[0]; i !== undefined; i = (await winNow(page))[0]) await tapCell(page, i)
+}
+
+for (const kind of ['Hexagons', 'Endless', 'Möbius'])
+  test(`${kind}: every tap hits its cell, the game can be won, watched and continued`, async ({ page }) => {
+    await unusual(page, kind)
+    await firstDig(page, 40)
+    const before = (await look(page)).state.filter((s: number) => s === 1).length
+    // The kind of board survives a pause and a reload.
+    await page.getByLabel('Pause and go to menu').click()
+    await page.waitForFunction(() => !(window as any).ks.game())
+    await page.reload()
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.waitForFunction(() => (window as any).ks.game())
+    await settle(page)
+    expect(await page.evaluate(() => (window as any).ks.game().grid.kind)).toBe({ Hexagons: 'hex', Endless: 'torus', Möbius: 'mobius' }[kind])
+    expect((await look(page)).state.filter((s: number) => s === 1).length).toBe(before)
+    await clear(page)
+    await expect(page.getByRole('heading', { name: /^Cleared in/ })).toBeVisible()
+    await page.getByRole('button', { name: 'Watch' }).click()
+    await expect(page.locator('.card').getByText(/^\d+ of \d+$/)).toBeVisible()
+    await page.getByRole('button', { name: 'Done' }).click()
+    await expect(page.getByRole('heading', { name: /^Cleared in/ })).toBeVisible()
+    expect((await look(page)).status).toBe('won')
+  })
+
+test('endless boards come round again: a copy past the edge is the same cell', async ({ page }) => {
+  await unusual(page, 'Möbius')
+  const cells = await page.evaluate(() => {
+    const { r, game } = (window as any).ks, c = r.camera, g = game()
+    const cell = (u: number, v: number) => r.cellAt(c.x + (u + 0.5) * c.s, c.y + (v + 0.5) * c.s)
+    return { right: cell(g.w, 0), left: cell(-1, 2), twice: cell(2 * g.w, 0), above: cell(3, -1), w: g.w, h: g.h }
+  })
+  const { w, h } = cells
+  expect(cells.right).toBe((h - 1) * w)
+  expect(cells.left).toBe((h - 3) * w + w - 1)
+  expect(cells.twice).toBe(0)
+  expect(cells.above).toBeNull()
+  // Drag far past the edge. The loop still comes to rest, with whole cells in the bright area.
+  await page.evaluate(async () => {
+    const c = document.querySelector('canvas')!
+    c.setPointerCapture = () => {}
+    const send = (t: string, x: number) => c.dispatchEvent(new PointerEvent(t, { pointerId: 5, pointerType: 'touch', clientX: x, clientY: 400, bubbles: true, cancelable: true }))
+    for (let k = 0; k < 4; k++) {
+      send('pointerdown', 360)
+      for (let x = 350; x >= 20; x -= 30) { send('pointermove', x); await new Promise(requestAnimationFrame) }
+      send('pointerup', 20)
+    }
+  })
+  await settle(page)
+  const rest = await page.evaluate(() => { const c = (window as any).ks.r.camera; return { gone: -c.x, off: ((c.middle.x - (c.w * c.s) / 2 - c.x) / c.s) % 1, w: c.w * c.s } })
+  expect(rest.gone).toBeGreaterThan(rest.w)
+  expect(Math.min(Math.abs(rest.off), 1 - Math.abs(rest.off))).toBeLessThan(0.02)
+  await firstDig(page, 40)
+  expect((await look(page)).state[40]).toBe(1)
+})
+
+test('a loss can be explained, and played on without counting', async ({ page }) => {
+  await start(page)
+  await firstDig(page, 40)
+  // A mine that a number shows, so there is something to learn.
+  const mine = await page.evaluate(() => { const g = (window as any).ks.game(); return [...g.state.keys()].find((i: number) => g.isMine(i) && g.near[i].some((j: number) => g.state[j] === 1)) })
+  await page.touchscreen.tap(...(await spot(page, mine)))
+  await page.getByRole('button', { name: 'See why' }).click()
+  await expect(page.getByRole('heading', { name: /Just before the mine/ })).toBeVisible()
+  // Android's back gesture returns to the result, and a second one leaves.
+  await page.goBack()
+  await expect(page.getByRole('heading', { name: 'You hit a mine' })).toBeVisible()
+  await page.getByRole('button', { name: 'See why' }).click()
+  const next = page.getByRole('button', { name: 'Next' })
+  while (await next.count()) await next.click()
+  await page.getByRole('button', { name: 'Play on from here' }).click()
+  await settle(page)
+  expect((await look(page)).status).toBe('playing')
+  expect((await look(page)).state[mine]).toBe(0)
+  await clear(page)
+  await expect(page.getByRole('heading', { name: /^Cleared in/ })).toBeVisible()
+  await expect(page.getByText(/You earned/)).toHaveCount(0)
+  await page.goBack()
+  await page.waitForFunction(() => !(window as any).ks.game())
+  await page.getByRole('button', { name: 'Stats' }).click()
+  await expect(page.getByText('0 of 1')).toBeVisible()
+})
+
+test('a finished game can be watched and sent, and the link plays it', async ({ page }) => {
+  await start(page)
+  await firstDig(page, 40)
+  await clear(page)
+  await page.getByRole('button', { name: 'Watch' }).click()
+  await expect(page.getByRole('heading', { name: /^Watching|^Thinking/ })).toBeVisible()
+  await page.evaluate(() => {
+    const w = window as any
+    Object.defineProperty(navigator, 'share', { value: async (d: { url: string }) => { w.sent = d.url }, configurable: true })
+  })
+  await page.getByRole('button', { name: 'Send' }).click()
+  const url: string = await page.evaluate(() => (window as any).sent)
+  expect(url).toContain('#r=')
+  const mines = (await look(page)).mines!.join('')
+  // It ends by itself with the result.
+  await expect(page.getByRole('heading', { name: /^Cleared in/ })).toBeVisible({ timeout: 15000 })
+  await page.goto('about:blank')
+  await page.goto(url)
+  await expect(page.getByRole('heading', { name: /^Watching|^Thinking/ })).toBeVisible()
+  expect((await look(page)).mines!.join('')).toBe(mines)
+  await expect(page.getByRole('button', { name: 'Play this board' })).toBeVisible({ timeout: 15000 })
+  await page.getByRole('button', { name: 'Play this board' }).click()
+  await expect.poll(async () => (await look(page)).status).toBe('playing')
+  await page.goto('about:blank')
+  await page.goto(url.slice(0, -9))
+  await expect(page.getByText('This link is damaged')).toBeVisible()
+})
+
+test('practice: wrong cells teach, right ones pay once, and progress stays', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Practice/ }).click()
+  await page.locator('.on').getByRole('button', { name: 'Play', exact: true }).click()
+  await page.waitForFunction(() => (window as any).ks.game())
+  await settle(page)
+  const mine = await page.evaluate(() => { const g = (window as any).ks.game(); return [...g.state.keys()].find((i: number) => g.isMine(i) && !g.state[i]) })
+  await page.touchscreen.tap(...(await spot(page, mine)))
+  await expect(page.locator('.card').getByText(/^That one has to be a mine|^Nothing proves/)).toBeVisible()
+  expect((await look(page)).status).toBe('playing')
+  // Solve it without help: the cell that the finished number leaves over.
+  const safe = await page.evaluate(() => {
+    const g = (window as any).ks.game()
+    for (const [i, s] of g.state.entries()) {
+      if (s !== 1 || !g.adj[i]) continue
+      const hidden = g.near[i].filter((j: number) => !g.state[j])
+      if (hidden.length && g.near[i].filter((j: number) => g.state[j] === 2).length === g.adj[i]) return hidden[0]
+    }
+  })
+  await page.touchscreen.tap(...(await spot(page, safe)))
+  await expect(page.getByRole('heading', { name: /^Right/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Next puzzle' }).click()
+  await expect(page.locator('.card').getByText('2 of 5')).toBeVisible()
+  await settle(page)
+  await page.getByRole('button', { name: 'Show me' }).click()
+  await expect(page.locator('.card').getByText(/safe to dig/)).toBeVisible()
+  await page.goBack()
+  await page.waitForFunction(() => !(window as any).ks.game())
+  await page.reload()
+  await expect(page.getByText('1 of 35 puzzles solved')).toBeVisible()
+  await expect(wallet(page)).toHaveText('3.1')
+})
+
+test('a hint near the join frames the cells that are on screen', async ({ page }) => {
+  await unusual(page, 'Möbius')
+  await firstDig(page, 0)
+  // Every place for a hint next to the join, on both sides of it.
+  const off = await page.evaluate(async () => {
+    const { r, game } = (window as any).ks, g = game(), bad: string[] = []
+    for (const x of [0, 8]) for (let y = 0; y < g.h; y++) {
+      const i = y * g.w + x
+      for (const j of g.near[i]) {
+        r.showHint({ sources: [i], safe: [], mines: [j], wrong: [], why: '', result: '' }, 1)
+        r.camera.step(performance.now() + 9999, 0.016)
+        const c = r.camera, [l, , right] = r.hint.box, a = c.window
+        if (c.x + (l + 1) * c.s < a.x - 1 || c.x + (right - 1) * c.s > a.x + a.w + 1) bad.push(`${i} ${j}`)
+      }
+    }
+    r.showHint(null)
+    return bad
+  })
+  expect(off).toEqual([])
 })

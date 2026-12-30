@@ -1,13 +1,14 @@
 <script lang="ts">
   import { scale } from 'svelte/transition'
   import { amount, hints, reward } from '../state/economy'
-  import { LEVELS, maxMines, type Level, type LevelId } from '../state/levels'
+  import { LEVELS, maxMines, UNUSUAL, type Level, type LevelId } from '../state/levels'
   import type { Daily, Sessions, Settings } from '../state/store'
+  import { artOf } from './art'
   import Glyph from './Glyph.svelte'
   import Icon from './Icon.svelte'
 
   export type SheetName = 'look' | 'stats' | 'settings' | 'help'
-  let { settings = $bindable(), level, sessions, daily, dailyDone, shuffle, wallet, away, clock, play, share, open }: {
+  let { settings = $bindable(), level, sessions, daily, dailyDone, shuffle, wallet, score, away, clock, play, share, open }: {
     settings: Settings
     level: Level
     sessions: Sessions
@@ -16,6 +17,8 @@
     /** Pick another shape for the next irregular board. */
     shuffle: () => void
     wallet: number
+    /** Practice puzzles solved, of how many. */
+    score: { done: number; total: number }
     away: boolean
     clock: (s: number) => string
     play: (fresh: boolean) => void
@@ -24,10 +27,18 @@
   } = $props()
 
   let sure = $state(false)
-  const rows = $derived<{ id: LevelId; name: string; mines: number }[]>(
-    sessions.shared ? [{ id: 'shared', name: 'Shared board', mines: sessions.shared.board.mines }, ...LEVELS] : LEVELS,
-  )
-  const session = $derived(sessions[settings.level])
+  /** One line on the menu. All unusual boards share one. */
+  type Row = LevelId | 'unusual' | 'practice'
+  const rowOf = (id: Settings['level']): Row => (UNUSUAL.includes(id as LevelId) ? 'unusual' : id)
+  const row = $derived(rowOf(settings.level))
+  const plain = LEVELS.filter((l) => !UNUSUAL.includes(l.id))
+  const rows = $derived<{ id: Row; name: string; mines: number }[]>([
+    ...(sessions.shared ? [{ id: 'shared' as const, name: 'Shared board', mines: sessions.shared.board.mines }] : []),
+    ...plain.slice(0, 4), { id: 'unusual', name: 'Unusual', mines: 0 }, ...plain.slice(4), { id: 'practice', name: 'Practice', mines: 0 },
+  ])
+  /** The paused game of a line. The line of unusual boards shows the kind that was looked at last. */
+  const saved = (id: Row) => (id === 'practice' ? undefined : sessions[id === 'unusual' ? settings.unusual : id])
+  const session = $derived(settings.level === 'practice' ? undefined : sessions[settings.level])
   const pay = $derived(reward(level.id, level))
   $effect(() => {
     void settings.level
@@ -35,16 +46,10 @@
     sure = false
   })
 
-  /** The shape as small tiles, in one path. */
-  const tiles = $derived.by(() => {
-    const { hole, w } = level
-    if (!hole) return ''
-    let d = ''
-    hole.forEach((v, i) => { if (!v) d += `M${(i % w) + 0.28} ${Math.floor(i / w) + 0.08}h.44a.2.2 0 0 1 .2.2v.44a.2.2 0 0 1-.2.2h-.44a.2.2 0 0 1-.2-.2v-.44a.2.2 0 0 1 .2-.2z` })
-    return d
-  })
-  const side = (l: { id: LevelId; mines: number }) =>
-    l.id === 'custom' ? '' : l.id === 'irregular' ? 'New shapes' : l.id === 'daily' ? (dailyDone ? 'Cleared today' : 'One a day') : `${l.mines} mines`
+  const side = (l: { id: Row; mines: number }) =>
+    l.id === 'custom' ? '' : l.id === 'unusual' ? 'Four kinds' : l.id === 'practice' ? `${score.done} of ${score.total}` : l.id === 'daily' ? (dailyDone ? 'Cleared today' : 'One a day') : `${l.mines} mines`
+  const kinds: [LevelId, string][] = [['irregular', 'Shapes'], ['hex', 'Hexagons'], ['torus', 'Endless'], ['mobius', 'Möbius']]
+  const titles: Partial<Record<LevelId, string>> = { hex: 'Every cell touches six', torus: 'Opposite edges touch', mobius: 'The sides touch with a twist' }
   const about = $derived.by(() => {
     if (level.id === 'daily' && dailyDone && !session) return `Cleared in ${clock(daily!.seconds)}. ${daily!.streak > 1 ? `${daily!.streak} days in a row` : 'New board tomorrow'}`
     if (session && level.id !== 'shared') return `Saved at ${clock(session.seconds)}`
@@ -53,22 +58,27 @@
   })
 
   /** What the open card says. A closing card keeps its last words until it has faded. */
-  const now = $derived({ title: `${level.shape ?? `${level.w} by ${level.h}`}, ${level.mines} mines`, about, tiles, w: level.w, h: level.h })
+  const now = $derived(settings.level === 'practice'
+    ? { title: 'Find the cell that has to be safe', about: score.done < score.total ? `${score.done} of ${score.total} puzzles solved` : 'All solved. New ones never run out', art: null }
+    : { title: `${titles[level.id] ?? level.shape ?? `${level.w} by ${level.h}`}, ${level.mines} mines`, about, art: artOf(level) })
   const seen: Record<string, typeof now> = $state({})
   $effect(() => {
-    seen[settings.level] = now
+    seen[row] = now
   })
 
-  const says = (id: LevelId) => (settings.level === id ? now : seen[id])
+  const says = (id: Row) => (row === id ? now : seen[id])
 
-  function select(id: LevelId) {
-    settings.level = id
+  function select(id: Row) {
+    settings.level = id === 'unusual' ? settings.unusual : id
+  }
+  function choose(id: LevelId) {
+    settings.level = settings.unusual = id
   }
   // A card that opens low on a small screen would hide its own Play button, so the page moves along as it grows.
   let main: HTMLElement
   let first = true
   $effect(() => {
-    void settings.level
+    void row
     if (first) return void (first = false)
     const end = performance.now() + 500
     let raf = requestAnimationFrame(function follow() {
@@ -102,16 +112,21 @@
 
     <div class="levels">
       {#each rows as l (l.id)}
-        <section class={['level', { on: settings.level === l.id }]}>
+        <section class={['level', { on: row === l.id }]}>
           <div class="face"></div>
-          <button class="head" onclick={() => select(l.id)} aria-expanded={settings.level === l.id}>
+          <button class="head" onclick={() => select(l.id)} aria-expanded={row === l.id}>
             <span class="name">{l.name}</span>
-            <span class="side">{#if sessions[l.id]}<Icon name="pause" size={18} />{clock(sessions[l.id]!.seconds)}{:else}{side(l)}{/if}</span>
+            <span class="side">{#if saved(l.id)}<Icon name="pause" size={18} />{clock(saved(l.id)!.seconds)}{:else}{side(l)}{/if}</span>
           </button>
-          <span class="art">{#if says(l.id)?.tiles}{#key says(l.id)!.tiles}<svg in:scale={{ start: 0.9, duration: 220 }} width="100%" height="100%" viewBox="0 0 {says(l.id)!.w} {says(l.id)!.h}" aria-hidden="true"><path d={says(l.id)!.tiles} fill="currentColor" /></svg>{/key}{:else}<Glyph kind="mine" id={settings.mine} size="100%" />{/if}</span>
-          <div class="fold" inert={settings.level !== l.id}>
+          <span class="art">{#if says(l.id)?.art}{#key says(l.id)!.art!.d}<svg in:scale={{ start: 0.9, duration: 220 }} width="100%" height="100%" viewBox="0 0 {says(l.id)!.art!.w} {says(l.id)!.art!.h}" aria-hidden="true"><path d={says(l.id)!.art!.d} fill="currentColor" /></svg>{/key}{:else}<Glyph kind={l.id === 'practice' ? 'flag' : 'mine'} id={l.id === 'practice' ? settings.flag : settings.mine} size="100%" />{/if}</span>
+          <div class="fold" inert={row !== l.id}>
             <div class="inner">
               <p>{says(l.id)?.title}<br />{says(l.id)?.about}</p>
+              {#if l.id === 'unusual'}
+                <div class="seg kinds" role="radiogroup" aria-label="Kind of board" style:--n="4" style:--at={kinds.findIndex(([k]) => k === settings.unusual)}>
+                  {#each kinds as [k, name]}<button role="radio" aria-checked={settings.unusual === k} onclick={() => choose(k)}>{name}</button>{/each}
+                </div>
+              {/if}
               {#if l.id === 'custom'}
                 <div class="sliders">
                   {#each [['w', 'Width', 6, 40], ['h', 'Height', 6, 40], ['mines', 'Mines', 4, maxMines(settings.custom.w, settings.custom.h)]] as const as [f, name, min, max]}
@@ -120,13 +135,13 @@
                 </div>
               {/if}
               <div class="go">
-                {#if sessions[l.id]}
-                  <button class="main" onclick={() => play(false)}>{l.id === 'shared' && !sessions[l.id]!.seconds ? 'Play' : 'Continue'}</button>
+                {#if saved(l.id)}
+                  <button class="main" onclick={() => play(false)}>{l.id === 'shared' && !saved(l.id)!.seconds ? 'Play' : 'Continue'}</button>
                   {#if l.id !== 'shared' && l.id !== 'daily'}<button class="second" onclick={fresh}>{sure ? 'Discard and start' : 'New'}</button>{/if}
                   {#if !sure}<button class="second icon" onclick={share} aria-label="Share this board"><Icon name="share" size={20} /></button>{/if}
                 {:else}
                   <button class="main" onclick={fresh}>{l.id === 'daily' && dailyDone ? 'Play again' : 'Play'}</button>
-                  {#if l.id === 'irregular'}<button class="second icon" onclick={shuffle} aria-label="Another shape"><Icon name="shuffle" size={20} /></button>{/if}
+                  {#if l.id === 'unusual' && settings.unusual === 'irregular'}<button class="second icon" onclick={shuffle} aria-label="Another shape"><Icon name="shuffle" size={20} /></button>{/if}
                 {/if}
               </div>
             </div>
@@ -187,6 +202,10 @@
   .second { background: color-mix(in srgb, var(--on-tile) 15%, transparent); }
   .go .icon { padding: 0; width: var(--h); display: grid; place-items: center; }
   .inner:has(.sliders) { --late: 220ms; }
+  .kinds { margin: 0 calc(-0.25 * var(--pad)) 12px; background: color-mix(in srgb, var(--on-tile) 15%, transparent); }
+  .kinds::before { background: var(--on-tile); }
+  .kinds button { height: 38px; padding: 0; font-size: 14px; }
+  .kinds button[aria-checked='true'] { color: var(--tile); }
   .sliders { margin: -4px 0 var(--pad); }
   .sliders label { display: grid; grid-template-columns: 52px 1fr 32px; gap: 12px; align-items: center; height: 44px; }
   .sliders b { text-align: right; }

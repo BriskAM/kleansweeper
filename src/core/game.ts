@@ -1,4 +1,4 @@
-import { neighbours } from './grid'
+import { gridOf, type Grid, type Size } from './grid'
 
 export const HIDDEN = 0
 export const OPEN = 1
@@ -6,12 +6,8 @@ export const FLAG = 2
 
 export type Status = 'ready' | 'playing' | 'won' | 'lost'
 
-export interface Config {
-  w: number
-  h: number
+export interface Config extends Size {
   mines: number
-  /** For boards that are not rectangles: 1 where there is no cell. */
-  hole?: Uint8Array
   /** Name of the shape, if it has one. */
   shape?: string
 }
@@ -42,6 +38,7 @@ export class Game {
   readonly size: number
   readonly hole?: Uint8Array
   readonly shape?: string
+  readonly grid: Grid
   readonly near: number[][]
   /** Null until the first dig, so the first dig can always be safe. */
   mineMap: Uint8Array | null = null
@@ -50,14 +47,15 @@ export class Game {
   status: Status = 'ready'
   exploded: number | null = null
 
-  constructor({ w, h, mines, hole, shape }: Config) {
+  constructor({ w, h, mines, hole, shape, grid }: Config) {
     this.w = w
     this.h = h
     this.mines = mines
     this.size = w * h
     this.hole = hole
     this.shape = shape
-    this.near = neighbours(w, h, hole)
+    this.grid = gridOf({ w, h, hole, grid })
+    this.near = this.grid.near
     this.adj = new Uint8Array(this.size)
     this.state = new Uint8Array(this.size)
     // A hole counts as open and empty, so nothing has to treat it as special.
@@ -73,9 +71,15 @@ export class Game {
     return g
   }
 
+  /** Everything needed to make this board again, without its mines. */
+  config(): Config {
+    const { kind } = this.grid
+    return { w: this.w, h: this.h, mines: this.mines, ...(this.hole && { hole: this.hole, shape: this.shape }), ...(kind !== 'square' && { grid: kind }) }
+  }
+
   snapshot(): Snapshot {
     return {
-      w: this.w, h: this.h, mines: this.mines, ...(this.hole && { hole: this.hole, shape: this.shape }),
+      ...this.config(),
       mineMap: this.mineMap?.slice() ?? null,
       state: this.state.slice(), status: this.status, exploded: this.exploded,
     }
@@ -160,8 +164,7 @@ export class Game {
       if (this.adj[i]) continue
       const d = dist.get(i)!
       for (const j of this.near[i]) {
-        const diagonal = i % this.w !== j % this.w && Math.floor(i / this.w) !== Math.floor(j / this.w)
-        const nd = d + (diagonal ? 1.414 : 1)
+        const nd = d + this.grid.gap(i, j)
         const known = dist.get(j)
         if (known !== undefined) {
           if (nd < known) dist.set(j, nd)

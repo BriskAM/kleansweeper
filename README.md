@@ -11,6 +11,10 @@ A calm, smooth Minesweeper for phones and browsers. Free, open source, no ads, n
 - **No guessing by default.** Every board is checked by a solver before you see it, so logic is always enough. Very dense custom boards can fail this check, and the game tells you when that happens. Classic mode gives you fully random boards.
 - **Harder means more thinking.** The game makes several fair boards and keeps the one that suits the level: gentle for Easy, the most demanding for Hard and Extreme.
 - **Hints that teach.** A hint first shows you where to look, then why, and only then the answer.
+- **Learn from a loss.** After a mine, the game shows what could have been worked out, step by step, and lets you play on from there.
+- **Practice.** 35 short puzzles that each need one idea, from finished numbers to counting the last mines, and new ones after that.
+- **Watch and send.** See a finished game again in a few seconds, with your longest thoughts marked, and send it as a link. The whole game is in the link.
+- **Unusual boards.** Hearts, rings and other shapes, hexagons, a board whose opposite edges touch, and a Möbius strip that turns upside down each time you go round. All of them can be solved without guessing.
 - **Made for thumbs.** Tap to dig, hold to flag, tap a number to finish its neighbours, drag and pinch to move around.
 - **Your progress stays with you.** Games resume where you left them. Everything is kept on your device and fits in one export file.
 - **Share a board.** A link holds the whole board, so a friend can race you on the same one.

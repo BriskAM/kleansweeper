@@ -20,6 +20,10 @@ export class Camera {
   private move: { t0: number; ms: number; s0: number; s1: number; cx0: number; cy0: number; cx1: number; cy1: number } | null = null
   private zoomTo: { s: number; px: number; py: number } | null = null
 
+  /** Directions in which the board repeats for ever. */
+  wrap = { x: false, y: false }
+
+  /** `w` and `h` are the size of the board, in cells. */
   constructor(public w: number, public h: number, public vw = 1, public vh = 1) {}
 
   private get area() {
@@ -34,7 +38,8 @@ export class Camera {
 
   fitSize() {
     const a = this.area
-    return Math.min(a.w / this.w, a.h / this.h, 68)
+    // A board that repeats shows one more cell on each side, so its edges can be read.
+    return Math.min(a.w / (this.w + (this.wrap.x ? 2 : 0)), a.h / (this.h + (this.wrap.y ? 2 : 0)), 68)
   }
 
   /** As far out as you can go: the whole board at half its size, with space around it. */
@@ -51,22 +56,27 @@ export class Camera {
     return Math.max(this.fitSize(), this.comfort)
   }
 
-  /** Where the board has to be so that it is not lost off screen. */
-  private rest(x: number, y: number, s: number) {
+  /**
+   * Where the board has to be so that it is not lost off screen. A board that repeats can be
+   * anywhere. When it `settles` and is seen as a whole, its cells line up with the bright area.
+   */
+  private rest(x: number, y: number, s: number, settles = true) {
     const a = this.area
-    const axis = (p: number, start: number, room: number, len: number) => {
-      if (len <= room) return start + (room - len) / 2
+    const axis = (p: number, start: number, room: number, len: number, wrap: boolean) => {
+      const middle = start + (room - len) / 2
+      if (wrap) return settles && len <= room ? middle + Math.round((p - middle) / s) * s : p
+      if (len <= room) return middle
       return clamp(p, start + room - len - s * 0.5, start + s * 0.5)
     }
-    return { x: axis(x, a.x, a.w, this.w * s), y: axis(y, a.y, a.h, this.h * s) }
+    return { x: axis(x, a.x, a.w, this.w * s, this.wrap.x), y: axis(y, a.y, a.h, this.h * s, this.wrap.y) }
   }
 
   fit() {
     this.stop()
     this.s = this.fitSize()
-    const r = this.rest(0, 0, this.s)
-    this.x = r.x
-    this.y = r.y
+    const m = this.middle
+    this.x = m.x - (this.w * this.s) / 2
+    this.y = m.y - (this.h * this.s) / 2
   }
 
   /** What the player is looking at, in cells, so it can be found again on any screen size. */
@@ -106,25 +116,33 @@ export class Camera {
   }
 
   glideFit(now: number, ms: number) {
-    this.glide(now, ms, this.fitSize(), { x: 0, y: 0 }, { x: 0, y: 0 })
+    this.glide(now, ms, this.fitSize(), this.view(), this.middle)
   }
 
-  /** Bring a cell into view if it is off screen or under the controls. */
-  reveal(now: number, ms: number, cx: number, cy: number) {
+  /** The part of the screen that shows each cell once. */
+  private get window() {
     const a = this.area
-    const px = this.x + (cx + 0.5) * this.s
-    const py = this.y + (cy + 0.5) * this.s
-    const m = this.s
+    const axis = (start: number, room: number, len: number, wrap: boolean) => (wrap && len < room ? [start + (room - len) / 2, len] : [start, room])
+    const [x, w] = axis(a.x, a.w, this.w * this.s, this.wrap.x), [y, h] = axis(a.y, a.h, this.h * this.s, this.wrap.y)
+    return { x, y, w, h }
+  }
+
+  /** Bring a cell into view if it is off screen or under the controls. The point is its middle. */
+  reveal(now: number, ms: number, cx: number, cy: number) {
+    const a = this.window
+    const px = this.x + cx * this.s
+    const py = this.y + cy * this.s
+    const m = this.s * 0.5
     const tx = clamp(px, a.x + Math.min(m, a.w / 2), a.x + a.w - Math.min(m, a.w / 2))
     const ty = clamp(py, a.y + Math.min(m, a.h / 2), a.y + a.h - Math.min(m, a.h / 2))
     if (Math.abs(tx - px) < 1 && Math.abs(ty - py) < 1) return
-    this.glide(now, ms, this.s, { x: cx + 0.5, y: cy + 0.5 }, { x: tx, y: ty })
+    this.glide(now, ms, this.s, { x: cx, y: cy }, { x: tx, y: ty })
   }
 
   /** Bring a block of cells into the free area, zooming out if it is too big to fit. */
-  revealBox(now: number, ms: number, l: number, t: number, r: number, b: number) {
-    const a = this.area
-    const s = Math.min(Math.max(this.s, Math.min(this.fitSize(), this.comfort)), a.w / (r - l), a.h / (b - t))
+  revealBox(now: number, ms: number, least: number, l: number, t: number, r: number, b: number) {
+    const a = this.window
+    const s = Math.min(Math.max(this.s, least, Math.min(this.fitSize(), this.comfort)), a.w / (r - l), a.h / (b - t))
     // Zoom around the middle of the free area, then move only as far as needed.
     const mx = a.x + a.w / 2, my = a.y + a.h / 2
     const x = mx - ((mx - this.x) / this.s) * s, y = my - ((my - this.y) / this.s) * s
@@ -150,7 +168,7 @@ export class Camera {
 
   /** Drag with a finger. Past the edge the board follows less and less. */
   drag(dx: number, dy: number) {
-    const r = this.rest(this.x, this.y, this.s)
+    const r = this.rest(this.x, this.y, this.s, false)
     const give = (over: number, d: number) => (over * d > 0 ? 1 / (1 + Math.abs(over) / 40) : 1)
     this.x += dx * give(this.x - r.x, dx)
     this.y += dy * give(this.y - r.y, dy)
@@ -158,7 +176,7 @@ export class Camera {
 
   scroll(dx: number, dy: number) {
     this.stop()
-    const r = this.rest(this.x - dx, this.y - dy, this.s)
+    const r = this.rest(this.x - dx, this.y - dy, this.s, false)
     this.x = r.x
     this.y = r.y
   }
@@ -190,8 +208,9 @@ export class Camera {
       return true
     }
     const r = this.rest(this.x, this.y, this.s)
-    const axis = (p: number, v: number, to: number): [number, number] => {
-      if (Math.abs(p - to) > 0.3) {
+    const axis = (p: number, v: number, to: number, wrap: boolean): [number, number] => {
+      // A board that repeats glides freely, and only lines up once it is slow.
+      if (Math.abs(p - to) > 0.3 && !(wrap && Math.abs(v) > 90 && Math.abs(p - to) <= this.s)) {
         v += (-(p - to) * 170 - v * 26) * dt
         busy = true
       } else {
@@ -202,8 +221,8 @@ export class Camera {
       }
       return [p + v * dt, v]
     }
-    ;[this.x, this.vx] = axis(this.x, this.vx, r.x)
-    ;[this.y, this.vy] = axis(this.y, this.vy, r.y)
+    ;[this.x, this.vx] = axis(this.x, this.vx, r.x, this.wrap.x)
+    ;[this.y, this.vy] = axis(this.y, this.vy, r.y, this.wrap.y)
     return busy
   }
 }

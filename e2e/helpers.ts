@@ -3,10 +3,9 @@ import type { Page } from '@playwright/test'
 /** Screen position of a cell. The page exposes `ks` in development only. */
 export const spot = (p: Page, i: number) =>
   p.evaluate((i) => {
-    const { r, game } = (window as any).ks
-    const c = r.camera
-    const w = game().w
-    return [c.x + ((i % w) + 0.5) * c.s, c.y + (Math.floor(i / w) + 0.5) * c.s] as [number, number]
+    const { r } = (window as any).ks
+    const c = r.camera, at = r.find(i)
+    return [c.x + at.x * c.s, c.y + at.y * c.s] as [number, number]
   }, i)
 
 export const look = (p: Page) =>

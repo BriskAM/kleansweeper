@@ -1,11 +1,17 @@
 import { FLAG, HIDDEN, OPEN, type Change, type Game } from '../core/game'
 import type { Hint } from '../core/hint'
+import { HEX_ROW, HEX_TALL } from '../core/grid'
 import { Camera } from './camera'
+import { across, fillet, hexagon, side } from './hex'
 import { clamp, inCubic, lerp, outBack, outCubic, Springs } from './motion'
 import { FLAGS, MINES, pick } from './marks'
 import { blend, css, mix, numberColors, palette, type Colours, type Palette } from './themes'
 
 const TAU = Math.PI * 2
+/** A place on the plane: column and row. On boards that repeat, many places show the same cell. */
+export interface Place { u: number; v: number }
+/** The places that are on screen, and `at` to look up the cell there (-1 for none). */
+interface Seen { x0: number; y0: number; x1: number; y1: number; at: (u: number, v: number) => number }
 const DIGITS = '012345678'
 const OPEN_MS = 380
 const RIPPLE_MS = 32
@@ -29,7 +35,7 @@ export class Renderer {
   roundTo = 0.22
   private round = 0.22
   private marks = { mine: new Path2D(MINES[0].path), flag: new Path2D(FLAGS[0].path) }
-  cursor: number | null = null
+  cursor: Place | null = null
   /** Called on every frame of a theme change, so the page fades in step with the board. */
   onPalette: (p: Palette) => void = () => {}
   /** Called once with the final colours. */
@@ -65,6 +71,8 @@ export class Renderer {
   private busyUntil = 0
   private later: { at: number; run: () => void }[] = []
   private still = true
+  /** Time of the frame that is being drawn. */
+  private now = 0
   /** Exact centre of each digit in font units, measured once the font is there. */
   private digits: { dx: number; dy: number }[] | null = null
   private pressed: number[] = []
@@ -72,8 +80,10 @@ export class Renderer {
   /** Tiles the game flags by itself on a win. They keep the tile colour, so the win never looks greyed out. */
   private late = new Uint8Array(0)
   private win: { at: number; origin: number; step: number } | null = null
-  private blast: { at: number; origin: number } | null = null
-  private hint: { data: Hint; stage: number; at: number } | null = null
+  private blast: { at: number; origin: number; from: Place; undo?: number } | null = null
+  private hint: { data: Hint; stage: number; at: number; box: [number, number, number, number] } | null = null
+  private hex = false
+  private table = new Int32Array(0)
   private prompt = 0
 
   constructor(private readonly canvas: HTMLCanvasElement, theme: Colours) {
@@ -102,6 +112,7 @@ export class Renderer {
 
   load(game: Game, prompt = true) {
     this.game = game
+    this.hex = game.grid.kind === 'hex'
     const n = game.size
     this.openAt = new Float64Array(n)
     this.mineAt = new Float64Array(n)
@@ -124,10 +135,13 @@ export class Renderer {
       if (this.satisfied(i)) this.dim.jump(i, 1)
     }
     if (game.status === 'won') this.win = { at: -1e9, origin: 0, step: 0 }
-    if (game.status === 'lost') this.blast = { at: -1e9, origin: game.exploded ?? 0 }
-    this.camera.w = game.w
-    this.camera.h = game.h
-    this.camera.fit()
+    const { camera } = this
+    const { kind } = game.grid
+    camera.w = game.w + (this.hex ? 0.5 : 0)
+    camera.h = this.hex ? (game.h - 1) * HEX_ROW + HEX_TALL : game.h
+    camera.wrap = { x: kind === 'torus' || kind === 'mobius', y: kind === 'torus' }
+    camera.fit()
+    if (game.status === 'lost') this.blast = { at: -1e9, origin: game.exploded ?? 0, from: this.spot(game.exploded ?? 0) }
     this.wake()
   }
 
@@ -181,6 +195,30 @@ export class Renderer {
     this.wake()
   }
 
+  // ---------- places ----------
+
+  /** The middle of a place, in cells from the corner of the board. */
+  centre({ u, v }: Place) {
+    return this.hex ? { x: u + (v & 1 ? 1 : 0.5), y: v * HEX_ROW + HEX_TALL / 2 } : { x: u + 0.5, y: v + 0.5 }
+  }
+
+  /** Where to find a cell. On a board that repeats, this is the copy closest to `to`, or to the middle of the screen. */
+  spot(i: number, to: { x: number; y: number } = this.camera.view()): Place {
+    const { w, h, grid: { kind } } = this.game!
+    const u = i % w, v = Math.floor(i / w)
+    if (kind === 'torus') return { u: u + w * Math.round((to.x - 0.5 - u) / w), v: v + h * Math.round((to.y - 0.5 - v) / h) }
+    if (kind !== 'mobius') return { u, v }
+    const lap = Math.round((to.x - 0.5 - u) / w)
+    return [lap - 1, lap, lap + 1]
+      .map((k) => ({ u: u + k * w, v: k & 1 ? h - 1 - v : v }))
+      .sort((a, b) => Math.hypot(a.u + 0.5 - to.x, a.v + 0.5 - to.y) - Math.hypot(b.u + 0.5 - to.x, b.v + 0.5 - to.y))[0]
+  }
+
+  /** The middle of a cell, in cells from the corner of the board. */
+  find(i: number) {
+    return this.centre(this.spot(i))
+  }
+
   // ---------- moves ----------
 
   apply(c: Change) {
@@ -225,14 +263,14 @@ export class Renderer {
 
   /** Time between neighbours in a wave that crosses the whole board, so big boards do not take longer. */
   private pace(origin: number, step: number, longest: number) {
-    const { w, h } = this.game!
-    const far = Math.max(...[0, w - 1, (h - 1) * w, h * w - 1].map((i) => this.gap(i, origin)), 1)
+    let far = 1
+    for (let i = 0; i < this.game!.size; i++) far = Math.max(far, this.gap(i, origin))
     return { step: Math.min(step, longest / far), far }
   }
 
   private explode(origin: number, now: number) {
     const g = this.game!
-    this.blast = { at: now, origin }
+    this.blast = { at: now, origin, from: this.spot(origin) }
     const { step, far } = this.pace(origin, 42, 800)
     for (let i = 0; i < g.size; i++) {
       if (!g.isMine(i) && g.state[i] !== FLAG) continue
@@ -253,6 +291,25 @@ export class Renderer {
     }
     this.keepBusy(now + start + far * step + 700)
     this.finale(280, 1000, Math.max(900, start + far * step + 160))
+  }
+
+  /** Take the mines away again, to look at the position just before a losing move. */
+  rewind() {
+    if (this.blast) this.blast.undo = performance.now()
+    this.later = []
+    this.keepBusy(performance.now() + 260)
+    this.wake()
+  }
+
+  /** Show the mines of a lost board again. */
+  relive() {
+    const g = this.game!
+    const now = performance.now()
+    if (g.exploded === null) return
+    this.blast = { at: -1e9, origin: g.exploded, from: this.spot(g.exploded) }
+    for (let i = 0; i < g.size; i++) if (g.isMine(i) || g.state[i] === FLAG) this.mineAt[i] = now
+    this.keepBusy(now + 420)
+    this.wake()
   }
 
   /** Show the whole board in one long move while the mines or flags appear. The result waits for both. */
@@ -290,24 +347,46 @@ export class Renderer {
     this.wake()
   }
 
-  showHint(data: Hint | null, stage = 1) {
-    this.hint = data && { data, stage, at: performance.now() }
+  /** `least` is the smallest cell size at which the marks are still easy to read. */
+  showHint(data: Hint | null, stage = 1, least = 0) {
     if (data) {
-      const { w, h } = this.camera
-      const all = [...data.wrong, ...data.safe, ...data.mines, ...data.sources]
-      const xs = all.map((i) => i % w), ys = all.map((i) => Math.floor(i / w))
-      this.camera.revealBox(performance.now(), this.calm ? 0 : 420, Math.max(0, Math.min(...xs) - 1), Math.max(0, Math.min(...ys) - 1),
-        Math.min(w, Math.max(...xs) + 2), Math.min(h, Math.max(...ys) + 2))
-    }
+      const all = [...data.sources, ...data.wrong, ...data.safe, ...data.mines]
+      // Everything is placed around the same copy, or the frame and the view could end up a lap apart.
+      const from = this.find(all[0])
+      this.hint = { data, stage, at: performance.now(), box: this.around(data.sources.length && stage < 3 ? data.sources : all, from) }
+      this.camera.revealBox(performance.now(), this.calm ? 0 : 420, least, ...this.around(all, from))
+    } else this.hint = null
     this.wake()
   }
 
   cellAt(px: number, py: number): number | null {
     const g = this.game
     if (!g) return null
-    const x = Math.floor((px - this.camera.x) / this.camera.s)
-    const y = Math.floor((py - this.camera.y) / this.camera.s)
-    return x >= 0 && y >= 0 && x < g.w && y < g.h ? y * g.w + x : null
+    const x = (px - this.camera.x) / this.camera.s
+    const y = (py - this.camera.y) / this.camera.s
+    if (!this.hex) {
+      const i = g.grid.at(Math.floor(x), Math.floor(y))
+      return i < 0 ? null : i
+    }
+    // The closest middle wins, because that is what the sides of a hexagon mean.
+    const row = Math.round((y - HEX_TALL / 2) / HEX_ROW)
+    let best = -1, near = HEX_TALL / 2
+    for (let v = row - 1; v <= row + 1; v++) {
+      const u = Math.round(x - (v & 1 ? 1 : 0.5))
+      const c = this.centre({ u, v })
+      const d = Math.hypot(c.x - x, c.y - y)
+      if (d < near) [best, near] = [g.grid.at(u, v), d]
+    }
+    return best < 0 ? null : best
+  }
+
+  /** A box around some cells with one cell of space, as left, top, right and bottom. */
+  private around(cells: number[], from: { x: number; y: number }): [number, number, number, number] {
+    const { camera } = this
+    const all = cells.map((i) => this.centre(this.spot(i, from)))
+    const xs = all.map((c) => c.x), ys = all.map((c) => c.y)
+    const l = Math.min(...xs) - 1.5, t = Math.min(...ys) - 1.5, r = Math.max(...xs) + 1.5, b = Math.max(...ys) + 1.5
+    return [camera.wrap.x ? l : Math.max(0, l), camera.wrap.y ? t : Math.max(0, t), camera.wrap.x ? r : Math.min(camera.w, r), camera.wrap.y ? b : Math.min(camera.h, b)]
   }
 
   // ---------- loop ----------
@@ -328,8 +407,7 @@ export class Renderer {
   }
 
   private gap(a: number, b: number) {
-    const w = this.game!.w
-    return Math.hypot((a % w) - (b % w), Math.floor(a / w) - Math.floor(b / w))
+    return this.game!.grid.gap(a, b)
   }
 
   private tick = (now: number) => {
@@ -415,6 +493,7 @@ export class Renderer {
   }
 
   private board(now: number, g: Game) {
+    this.now = now
     const { ctx, pal, camera: cam, away } = this
     const s = cam.s
     // At rest every tile edge sits on a whole device pixel, so edges are crisp and even.
@@ -424,25 +503,214 @@ export class Renderer {
     const oy = cam.y
     const X = (x: number) => snap(ox + x * s)
     const Y = (y: number) => snap(oy + y * s)
-    const { w, h } = g
-    const x0 = Math.max(0, Math.floor(-ox / s))
-    const y0 = Math.max(0, Math.floor(-oy / s))
-    const x1 = Math.min(w - 1, Math.floor((cam.vw - ox) / s))
-    const y1 = Math.min(h - 1, Math.floor((cam.vh - oy) / s))
-    if (x1 < x0 || y1 < y0) return
+    const seen = this.look(g)
+    if (!seen) return
+    const { x0, y0, x1, y1, at } = seen
 
     // How far each tile has left the slab. One extra ring, because corners look at neighbours.
-    for (let y = Math.max(0, y0 - 1); y <= Math.min(h - 1, y1 + 1); y++)
-      for (let x = Math.max(0, x0 - 1); x <= Math.min(w - 1, x1 + 1); x++) {
-        const i = y * w + x
-        const at = this.openAt[i]
-        away[i] = i === this.blast?.origin ? 1 : at ? clamp((now - at) / OPEN_MS, 0, 1) : clamp(this.flag.x[i], 0, 1)
+    for (let y = y0 - 1; y <= y1 + 1; y++)
+      for (let x = x0 - 1; x <= x1 + 1; x++) {
+        const i = at(x, y)
+        if (i < 0) continue
+        const from = this.openAt[i]
+        away[i] = i === this.blast?.origin && !this.blast.undo ? 1 : from ? clamp((now - from) / OPEN_MS, 0, 1) : clamp(this.flag.x[i], 0, 1)
       }
     // A pressed tile leaves a gap too, so its neighbours round their corners around it.
-    const gone = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? 1 : Math.max(away[y * w + x], clamp(this.press.x[y * w + x], 0, 1)))
+    const gone = (x: number, y: number) => {
+      const i = at(x, y)
+      return i < 0 ? 1 : Math.max(away[i], clamp(this.press.x[i], 0, 1))
+    }
     const loose = (i: number) => away[i] > 0 || this.press.x[i] > 0.004
-    const slab = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && !loose(y * w + x)
+    if (this.hex) this.honeycomb(seen, gone, loose)
+    else this.squares(g, seen, X, Y, gone, loose)
 
+    this.numbers(now, g, seen, X, Y)
+    if (this.blast) this.mines(now, g, seen)
+    if (this.hint) this.hintMarks(now, seen)
+    if (this.cursor) {
+      ctx.strokeStyle = css(pal.fg)
+      ctx.lineWidth = Math.max(2, s * 0.07)
+      const mine = g.grid.at(this.cursor.u, this.cursor.v)
+      for (const p of this.copies(seen, [mine])) {
+        ctx.beginPath()
+        this.tile(ctx, p, s - 2, this.round * s)
+        ctx.stroke()
+      }
+    }
+    if (cam.wrap.x) this.seams(g, seen)
+    this.veil()
+    if (this.prompt > 0) this.tapPrompt(g, ox, oy)
+  }
+
+  /** Works out which places are on screen, with one more all around, and looks up their cells once. */
+  private look(g: Game): Seen | null {
+    const { x, y, s, vw, vh, w, h, wrap, middle } = this.camera
+    const axis = (from: number, size: number, mid: number, cells: number, wraps: boolean) => {
+      const lo = -from / s, hi = (size - from) / s
+      if (!wraps) return [Math.max(0, lo), Math.min(cells - 0.001, hi)]
+      const at = (mid - from) / s
+      return [Math.max(lo, at - cells / 2 - 2), Math.min(hi, at + cells / 2 + 2)]
+    }
+    const [l, r] = axis(x, vw, middle.x, w, wrap.x)
+    const [t, b] = axis(y, vh, middle.y, h, wrap.y)
+    if (l > r || t > b) return null
+    const x0 = this.hex ? Math.max(0, Math.floor(l - 0.5)) : Math.floor(l), x1 = this.hex ? Math.min(g.w - 1, Math.floor(r)) : Math.floor(r)
+    const y0 = this.hex ? Math.max(0, Math.floor((t - HEX_TALL) / HEX_ROW)) : Math.floor(t), y1 = this.hex ? Math.min(g.h - 1, Math.floor(b / HEX_ROW)) : Math.floor(b)
+    const wide = x1 - x0 + 5
+    const { table: old } = this
+    const table = old.length >= wide * (y1 - y0 + 5) ? old : (this.table = new Int32Array(wide * (y1 - y0 + 5) * 2))
+    for (let v = y0 - 2; v <= y1 + 2; v++) for (let u = x0 - 2; u <= x1 + 2; u++) table[(v - y0 + 2) * wide + u - x0 + 2] = g.grid.at(u, v)
+    return { x0, y0, x1, y1, at: (u, v) => table[(v - y0 + 2) * wide + u - x0 + 2] }
+  }
+
+  /** Every place on screen that shows one of these cells. */
+  private copies({ x0, y0, x1, y1, at }: Seen, cells: number[]): (Place & { i: number })[] {
+    const want = new Set(cells)
+    const out: (Place & { i: number })[] = []
+    for (let v = y0; v <= y1; v++)
+      for (let u = x0; u <= x1; u++) {
+        const i = at(u, v)
+        if (i >= 0 && want.has(i)) out.push({ u, v, i })
+      }
+    return out
+  }
+
+  /** Middle of a place on the screen. */
+  private screen(p: Place) {
+    const { x, y, s } = this.camera
+    const c = this.centre(p)
+    return { x: x + c.x * s, y: y + c.y * s }
+  }
+
+  /** The shape of one cell around its middle. */
+  private tile(path: CanvasRenderingContext2D | Path2D, p: Place, size: number, round: number) {
+    const { x, y } = this.screen(p)
+    if (this.hex) hexagon(path, x, y, size, round)
+    else path.roundRect(x - size / 2, y - size / 2, size, size, round)
+  }
+
+  /** Dashes along the line where two edges of the board are joined, so you can tell when you are round. */
+  private seams(g: Game, { x0, y0, x1, y1, at }: Seen) {
+    const { ctx, pal, away, camera: { x, y, s, wrap } } = this
+    const half = s * 0.2
+    ctx.lineWidth = Math.max(1.5, s * 0.055)
+    ctx.lineCap = 'round'
+    for (const covered of [true, false]) {
+      ctx.beginPath()
+      for (let v = y0; v <= y1; v++)
+        for (let u = x0; u <= x1; u++) {
+          const i = at(u, v)
+          if (i < 0) continue
+          const is = (j: number) => (Math.max(away[i], away[j]) < 0.5) === covered
+          const cx = x + u * s, cy = y + v * s
+          if (u % g.w === 0 && is(at(u - 1, v))) {
+            ctx.moveTo(cx, cy + s / 2 - half)
+            ctx.lineTo(cx, cy + s / 2 + half)
+          }
+          if (wrap.y && v % g.h === 0 && is(at(u, v - 1))) {
+            ctx.moveTo(cx + s / 2 - half, cy)
+            ctx.lineTo(cx + s / 2 + half, cy)
+          }
+        }
+      ctx.strokeStyle = css(covered ? pal.onTile : pal.fg, 0.4)
+      ctx.stroke()
+    }
+  }
+
+  /** Boards that repeat show each cell once at full strength. The copies around that fade away. */
+  private veil() {
+    const { ctx, pal, camera: { s, w, h, vw, vh, middle, wrap } } = this
+    const fade = s * 1.35
+    const strip = (from: number, dir: number, across: boolean) => {
+      const to = from + dir * fade
+      const g = across ? ctx.createLinearGradient(from, 0, to, 0) : ctx.createLinearGradient(0, from, 0, to)
+      g.addColorStop(0, css(pal.bg, 0.5))
+      g.addColorStop(1, css(pal.bg))
+      ctx.fillStyle = g
+      const end = dir < 0 ? 0 : across ? vw : vh
+      const a = Math.min(from, end), len = Math.abs(end - from)
+      if (dir < 0 ? from <= 0 : from >= end) return
+      if (across) ctx.fillRect(a, 0, len, vh)
+      else ctx.fillRect(0, a, vw, len)
+    }
+    if (wrap.x) for (const d of [-1, 1]) strip(middle.x + (d * w * s) / 2, d, true)
+    if (wrap.y) for (const d of [-1, 1]) strip(middle.y + (d * h * s) / 2, d, false)
+  }
+
+  /** The tiles and flags of a board of hexagons. */
+  private honeycomb({ x0, y0, x1, y1, at }: Seen, gone: (x: number, y: number) => number, loose: (i: number) => boolean) {
+    const { ctx, pal, away, camera: { s } } = this
+    const R = this.round * s
+    const lines = new Path2D()
+    const flags: (Place & { i: number })[] = []
+    ctx.beginPath()
+    for (let v = y0; v <= y1; v++)
+      for (let u = x0; u <= x1; u++) {
+        const i = at(u, v)
+        if (i < 0) continue
+        const { x, y } = this.screen({ u, v })
+        const near = across(u, v)
+        const out = near.map(([a, b]) => gone(a, b))
+        const pair = (k: number, f: (a: number, b: number) => number) => f(out[(k + 5) % 6], out[k])
+        if (!loose(i)) {
+          // Slightly larger than the cell, so no seam shows between tiles.
+          hexagon(ctx, x, y, s + 0.7, out.map((_, k) => R * pair(k, Math.min)))
+          for (const k of [1, 2, 3]) if (out[k] === 0) side(lines, x, y, s, k, 0.22)
+          continue
+        }
+        const mine = gone(u, v)
+        for (let k = 0; k < 6; k++) fillet(ctx, x, y, s, k, R * mine * (1 - pair(k, Math.max)))
+        if (this.flag.x[i] > 0.004 && !this.openAt[i]) {
+          flags.push({ u, v, i })
+          continue
+        }
+        const t = away[i]
+        if (t >= 1) continue
+        const { size, round } = this.shrunk(i, t)
+        if (size > s * 0.02) hexagon(ctx, x, y, size, round)
+      }
+    ctx.fillStyle = css(pal.tile)
+    ctx.fill()
+    // The slab of a square board needs no lines, but the zigzag of hexagons is hard to follow without.
+    const strength = clamp((s - 12) / 8, 0, 1)
+    if (strength > 0) {
+      ctx.strokeStyle = css(pal.onTile, 0.2 * strength)
+      ctx.lineWidth = Math.max(1, s * 0.03)
+      ctx.lineCap = 'round'
+      ctx.stroke(lines)
+    }
+    for (const p of flags) {
+      const raw = this.flag.x[p.i]
+      const t = clamp(raw, 0, 1)
+      ctx.fillStyle = css(this.late[p.i] ? pal.tile : mix(mix(pal.tile, pal.flag, t), pal.tile, this.wave(this.now, p.i)))
+      ctx.beginPath()
+      this.tile(ctx, p, s * (1 - 2 * INSET * raw - 0.18 * Math.max(0, this.press.x[p.i])), s * this.inner)
+      ctx.fill()
+    }
+    this.flagIcons(flags)
+    this.glow({ x0, y0, x1, y1, at })
+  }
+
+  /** A tile that is pressed or on its way out: how large and how round it is. */
+  private shrunk(i: number, t: number) {
+    const { s } = this.camera
+    const sink = clamp(1 - 2 * INSET * this.press.x[i], 0.4, 1)
+    const k = sink * (t < 0.28 ? 1 - 0.12 * outCubic(t / 0.28) : 0.88 * (1 - inCubic(clamp((t - 0.28) / 0.5, 0, 1))))
+    const size = s * k
+    const lift = clamp((1 - k) * 8, 0, 1)
+    // The gap has the full radius, so the tile inside it needs that radius minus the gap.
+    const round = Math.min(this.inner, Math.max(0, this.round * lift - (1 - k) / 2) + (this.inner - Math.max(0, this.round - INSET)) * lift) * s
+    return { size, round: lerp(round, size / 2, clamp((t - 0.3) / 0.45, 0, 1)) }
+  }
+
+  /** The tiles and flags of a board of squares. */
+  private squares(g: Game, seen: Seen, X: (x: number) => number, Y: (y: number) => number, gone: (x: number, y: number) => number, loose: (i: number) => boolean) {
+    const { ctx, pal, away, camera: { s } } = this
+    const { x0, y0, x1, y1, at } = seen
+    const slab = (x: number, y: number) => {
+      const i = at(x, y)
+      return i >= 0 && !loose(i)
+    }
     if (g.hole) this.floor(g, X, Y, this.round * s)
 
     // 1. The slab: every untouched tile, drawn as one path so there are no seams.
@@ -450,14 +718,15 @@ export class Renderer {
     const lap = 0.6
     ctx.beginPath()
     for (let y = y0; y <= y1; y++) {
-      let run = -1
+      // Columns can be negative on boards that repeat, so only `null` means that no run is open.
+      let run: number | null = null
       const flush = (end: number) => {
-        if (run < 0) return
+        if (run === null) return
         ctx.rect(X(run), Y(y), X(end) - X(run) + (slab(end, y) ? lap : 0), Y(y + 1) - Y(y) + (this.solidRow(run, end, y + 1, slab) ? lap : 0))
-        run = -1
+        run = null
       }
       for (let x = x0; x <= x1 + 1; x++) {
-        const inside = x <= x1 && !loose(y * w + x)
+        const inside = x <= x1 && slab(x, y)
         if (!inside) {
           flush(x)
           if (x <= x1) this.fillets(X(x), Y(y), X(x + 1), Y(y + 1), R, x, y, gone)
@@ -467,8 +736,8 @@ export class Renderer {
         const tl = Math.min(up, lf), tr = Math.min(up, rt), br = Math.min(dn, rt), bl = Math.min(dn, lf)
         if (tl + tr + br + bl === 0) {
           // A run may only continue while the row below is the same, or its overlap would show.
-          if (run >= 0 && slab(run, y + 1) !== slab(x, y + 1)) flush(x)
-          if (run < 0) run = x
+          if (run !== null && slab(run, y + 1) !== slab(x, y + 1)) flush(x)
+          run ??= x
           continue
         }
         flush(x)
@@ -478,49 +747,32 @@ export class Renderer {
     // 2. Loose tiles: pressed, or on their way out.
     for (let y = y0; y <= y1; y++)
       for (let x = x0; x <= x1; x++) {
-        const i = y * w + x
-        if (this.flag.x[i] > 0.004 && !this.openAt[i]) continue
+        const i = at(x, y)
+        if (i < 0 || (this.flag.x[i] > 0.004 && !this.openAt[i])) continue
         const t = away[i]
         if (t >= 1 || !loose(i)) continue
-        const sink = clamp(1 - 2 * INSET * this.press.x[i], 0.4, 1)
-        const k = sink * (t < 0.28 ? 1 - 0.12 * outCubic(t / 0.28) : 0.88 * (1 - inCubic(clamp((t - 0.28) / 0.5, 0, 1))))
-        if (k < 0.02) continue
-        const size = s * k
-        const lift = clamp((1 - k) * 8, 0, 1)
-        // The gap has the full radius, so the tile inside it needs that radius minus the gap.
-        const round = Math.min(this.inner, Math.max(0, this.round * lift - (1 - k) / 2) + (this.inner - Math.max(0, this.round - INSET)) * lift) * s
-        ctx.roundRect(ox + (x + 0.5) * s - size / 2, oy + (y + 0.5) * s - size / 2, size, size, lerp(round, size / 2, clamp((t - 0.3) / 0.45, 0, 1)))
+        const { size, round } = this.shrunk(i, t)
+        if (size > s * 0.02) this.tile(ctx, { u: x, v: y }, size, round)
       }
     ctx.fillStyle = css(pal.tile)
     ctx.fill()
-
-    this.flags(now, g, ox, oy, x0, y0, x1, y1, X, Y)
-    this.glow(g, x0, y0, x1, y1, X, Y)
-    this.numbers(now, g, ox, oy, x0, y0, x1, y1, X, Y)
-    if (this.blast) this.mines(now, g, ox, oy, x0, y0, x1, y1)
-    if (this.prompt > 0) this.tapPrompt(g, ox, oy)
-    if (this.hint) this.hintMarks(now, g, ox, oy)
-    if (this.cursor !== null) {
-      ctx.strokeStyle = css(pal.fg)
-      ctx.lineWidth = Math.max(2, s * 0.07)
-      ctx.beginPath()
-      ctx.roundRect(ox + (this.cursor % w) * s + 1, oy + Math.floor(this.cursor / w) * s + 1, s - 2, s - 2, R)
-      ctx.stroke()
-    }
+    this.flags(seen, X, Y)
+    this.glow(seen, X, Y)
   }
 
   /** The tile under the mouse: a soft tint in the shape of a flag tile. The slab stays whole. */
-  private glow(g: Game, x0: number, y0: number, x1: number, y1: number, X: (x: number) => number, Y: (y: number) => number) {
+  private glow({ x0, y0, x1, y1, at }: Seen, X?: (x: number) => number, Y?: (y: number) => number) {
     const { ctx, pal, camera: { s } } = this
     for (let y = y0; y <= y1; y++)
       for (let x = x0; x <= x1; x++) {
-        const i = y * g.w + x
-        const v = clamp(this.hover.x[i], 0, 1)
+        const i = at(x, y)
+        const v = i < 0 ? 0 : clamp(this.hover.x[i], 0, 1)
         if (v < 0.01 || this.openAt[i]) continue
         const p = s * INSET * Math.max(1, this.press.x[i])
         ctx.fillStyle = css(mix(pal.onTile, pal.fg, clamp(this.flag.x[i], 0, 1)), 0.14 * v)
         ctx.beginPath()
-        ctx.roundRect(X(x) + p, Y(y) + p, X(x + 1) - X(x) - 2 * p, Y(y + 1) - Y(y) - 2 * p, s * this.inner)
+        if (X && Y) ctx.roundRect(X(x) + p, Y(y) + p, X(x + 1) - X(x) - 2 * p, Y(y + 1) - Y(y) - 2 * p, s * this.inner)
+        else this.tile(ctx, { u: x, v: y }, s - 2 * p, s * this.inner)
         ctx.fill()
       }
   }
@@ -575,19 +827,21 @@ export class Renderer {
     return clamp((now - this.win.at - this.gap(i, this.win.origin) * this.win.step) / 520, 0, 1)
   }
 
-  private flags(now: number, g: Game, ox: number, oy: number, x0: number, y0: number, x1: number, y1: number, X: (x: number) => number, Y: (y: number) => number) {
+  private flags({ x0, y0, x1, y1, at }: Seen, X: (x: number) => number, Y: (y: number) => number) {
     const { ctx, pal, camera: { s } } = this
-    const { w, h } = g
-    const f = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h || this.openAt[y * w + x] ? 0 : clamp(this.flag.x[y * w + x], 0, 1))
-    const icons: number[] = []
+    const f = (x: number, y: number) => {
+      const i = at(x, y)
+      return i < 0 || this.openAt[i] ? 0 : clamp(this.flag.x[i], 0, 1)
+    }
+    const icons: (Place & { i: number })[] = []
     // Settled flags share one path, so neighbours merge into one shape.
     const settled = new Path2D()
     for (let y = y0; y <= y1; y++)
       for (let x = x0; x <= x1; x++) {
-        const i = y * w + x
-        const raw = this.flag.x[i]
+        const i = at(x, y)
+        const raw = i < 0 ? 0 : this.flag.x[i]
         if (raw <= 0.004 || this.openAt[i]) continue
-        icons.push(i)
+        icons.push({ u: x, v: y, i })
         const t = clamp(raw, 0, 1)
         const joinL = Math.min(t, f(x - 1, y)), joinR = Math.min(t, f(x + 1, y))
         const joinU = Math.min(t, f(x, y - 1)), joinD = Math.min(t, f(x, y + 1))
@@ -596,7 +850,10 @@ export class Renderer {
         const side = (j: number) => p * (1 - j) - (j >= 1 && !sink ? 0.4 : 0)
         const l = side(joinL), r = side(joinR), u = side(joinU), d = side(joinD)
         const R = s * this.inner
-        const bare = (cx: number, cy: number) => cx < 0 || cy < 0 || cx >= w || cy >= h || this.openAt[cy * w + cx] !== 0
+        const bare = (cx: number, cy: number) => {
+          const j = at(cx, cy)
+          return j < 0 || this.openAt[j] !== 0
+        }
         const bL = bare(x - 1, y), bR = bare(x + 1, y), bU = bare(x, y - 1), bD = bare(x, y + 1)
         // A corner that is already free is round from the first frame. Others round off as the flag lifts.
         const corner = (a: number, b: number, free: boolean) => R * (free ? 1 : Math.min(1, t * 3)) * (1 - Math.max(a, b))
@@ -604,21 +861,26 @@ export class Renderer {
         path.roundRect(X(x) + l, Y(y) + u, X(x + 1) - X(x) - l - r, Y(y + 1) - Y(y) - u - d,
           [corner(joinU, joinL, bU && bL), corner(joinU, joinR, bU && bR), corner(joinD, joinR, bD && bR), corner(joinD, joinL, bD && bL)])
         if (path === settled) continue
-        const won = this.wave(now, i)
+        const won = this.wave(this.now, i)
         ctx.fillStyle = css(this.late[i] ? pal.tile : mix(mix(pal.tile, pal.flag, t), pal.tile, won))
         ctx.fill(path)
       }
     ctx.fillStyle = css(pal.flag)
     ctx.fill(settled)
+    this.flagIcons(icons)
+  }
 
-    for (const i of icons) {
+  private flagIcons(icons: (Place & { i: number })[]) {
+    const { ctx, pal, now, camera: { s } } = this
+    for (const { i, ...p } of icons) {
       const t = this.flag.x[i]
       const won = this.wave(now, i)
       let k = Math.max(0, t) * (1 + 0.18 * Math.sin(Math.PI * won))
-      if (this.mineAt[i]) k *= 1 - clamp((now - this.mineAt[i]) / 160, 0, 1)
+      if (this.mineAt[i]) k *= 1 - clamp((now - this.mineAt[i]) / 160, 0, 1) * this.blastLeft()
       if (k < 0.02) continue
+      const { x, y } = this.screen(p)
       ctx.save()
-      ctx.translate(ox + ((i % w) + 0.5) * s, oy + (Math.floor(i / w) + 0.5) * s)
+      ctx.translate(x, y)
       ctx.scale(k * s, k * s)
       ctx.rotate((1 - t) * -0.7)
       ctx.globalAlpha = clamp(t * 1.6, 0, 1)
@@ -629,10 +891,9 @@ export class Renderer {
   }
 
   /** Short lines between cleared cells. They stop before the corners, and joined flags have none. */
-  private grid(g: Game, x0: number, y0: number, x1: number, y1: number, X: (x: number) => number, Y: (y: number) => number) {
+  private grid(g: Game, { x0, y0, x1, y1, at }: Seen, X: (x: number) => number, Y: (y: number) => number) {
     const { ctx, pal, away, dpr, camera: { s } } = this
     if (s <= 14) return
-    const { w } = g
     // A whole number of device pixels, so every line has the same weight.
     const thick = Math.max(1, Math.round(s * 0.028 * dpr)) / dpr
     const back = Math.floor((thick * dpr) / 2) / dpr
@@ -651,32 +912,65 @@ export class Renderer {
     }
     for (let y = y0; y <= y1; y++)
       for (let x = x0; x <= x1; x++) {
-        const i = y * w + x
-        if (x > 0) line(i - 1, i, X(x) - back, Y(y) + cut, thick, Y(y + 1) - Y(y) - 2 * cut)
-        if (y > 0) line(i - w, i, X(x) + cut, Y(y) - back, X(x + 1) - X(x) - 2 * cut, thick)
+        const i = at(x, y), l = at(x - 1, y), u = at(x, y - 1)
+        if (i < 0) continue
+        if (l >= 0) line(l, i, X(x) - back, Y(y) + cut, thick, Y(y + 1) - Y(y) - 2 * cut)
+        if (u >= 0) line(u, i, X(x) + cut, Y(y) - back, X(x + 1) - X(x) - 2 * cut, thick)
       }
     ctx.globalAlpha = strength
     ctx.fill(settled)
     ctx.globalAlpha = 1
   }
 
-  private numbers(now: number, g: Game, ox: number, oy: number, x0: number, y0: number, x1: number, y1: number, X: (x: number) => number, Y: (y: number) => number) {
+  /** The same short lines for hexagons: between two cleared cells, along the side they share. */
+  private hexLines({ x0, y0, x1, y1, at }: Seen) {
     const { ctx, pal, away, camera: { s } } = this
-    const { w } = g
+    const strength = this.gridLines ? 0.24 * clamp((s - 14) / 6, 0, 1) : 0
+    if (!strength) return
+    const settled = new Path2D()
+    ctx.strokeStyle = css(pal.fg)
+    ctx.lineWidth = Math.max(1, s * 0.028)
+    ctx.lineCap = 'butt'
+    for (let v = y0; v <= y1; v++)
+      for (let u = x0; u <= x1; u++) {
+        const i = at(u, v)
+        if (i < 0) continue
+        const { x, y } = this.screen({ u, v })
+        const near = across(u, v)
+        for (const k of [1, 2, 3]) {
+          const j = at(...near[k])
+          if (j < 0 || (!this.openAt[i] && !this.openAt[j])) continue
+          const a = clamp((Math.min(away[i], away[j]) - 0.6) / 0.4, 0, 1)
+          if (a <= 0) continue
+          const path = a >= 1 ? settled : new Path2D()
+          side(path, x, y, s, k, 0.2)
+          if (path === settled) continue
+          ctx.globalAlpha = strength * a
+          ctx.stroke(path)
+        }
+      }
+    ctx.globalAlpha = strength
+    ctx.stroke(settled)
+    ctx.globalAlpha = 1
+  }
+
+  private numbers(now: number, g: Game, seen: Seen, X: (x: number) => number, Y: (y: number) => number) {
+    const { ctx, pal, away, camera: { s } } = this
+    const { x0, y0, x1, y1, at } = seen
     // Small dots where four open cells meet: enough to count by, without a grid.
-    if (this.gridLines) this.grid(g, x0, y0, x1, y1, X, Y)
+    if (this.hex) this.hexLines(seen)
+    else if (this.gridLines) this.grid(g, seen, X, Y)
     else if (s > 14) {
       ctx.fillStyle = css(pal.fg)
       const r = Math.max(0.7, s * 0.022)
-      for (let y = Math.max(1, y0); y <= y1; y++)
-        for (let x = Math.max(1, x0); x <= x1; x++) {
-          const i = y * w + x
-          if (!this.openAt[i] || !this.openAt[i - 1] || !this.openAt[i - w] || !this.openAt[i - w - 1]) continue
-          if (g.hole && (g.hole[i] || g.hole[i - 1] || g.hole[i - w] || g.hole[i - w - 1])) continue
-          const a = Math.min(away[i], away[i - 1], away[i - w], away[i - w - 1])
+      for (let y = y0; y <= y1; y++)
+        for (let x = x0; x <= x1; x++) {
+          const four = [at(x, y), at(x - 1, y), at(x, y - 1), at(x - 1, y - 1)]
+          if (four.some((i) => i < 0 || !this.openAt[i] || g.hole?.[i])) continue
+          const a = Math.min(...four.map((i) => away[i]))
           if (a < 0.6) continue
           ctx.globalAlpha = (a - 0.6) * 0.5
-          ctx.fillRect(ox + x * s - r, oy + y * s - r, r * 2, r * 2)
+          ctx.fillRect(this.camera.x + x * s - r, this.camera.y + y * s - r, r * 2, r * 2)
         }
     }
     // One font size for every number, scaled by the canvas. A new font size for each
@@ -699,7 +993,8 @@ export class Renderer {
     const inkCss = inks.map((c) => css(c))
     for (let y = y0; y <= y1; y++)
       for (let x = x0; x <= x1; x++) {
-        const i = y * w + x
+        const i = at(x, y)
+        if (i < 0) continue
         const n = g.adj[i]
         const t = away[i]
         if (!n || !this.openAt[i] || t < 0.5) continue
@@ -709,19 +1004,30 @@ export class Renderer {
         const k = (e < 1 ? lerp(0.35, 1, outBack(e)) : 1) * (1 + 0.32 * hop)
         ctx.globalAlpha = clamp(e * 1.5, 0, 1) * (this.dimDone ? lerp(1, 0.36, clamp(this.dim.x[i], 0, 1) * (1 - hop)) : 1)
         ctx.fillStyle = hop > 0 ? css(mix(inks[n - 1], pal.tile, hop)) : inkCss[n - 1]
-        ctx.setTransform(m.a * base * k, 0, 0, m.d * base * k, m.e + m.a * (ox + (x + 0.5) * s), m.f + m.d * (oy + (y + 0.5) * s))
+        const c = this.screen({ u: x, v: y })
+        ctx.setTransform(m.a * base * k, 0, 0, m.d * base * k, m.e + m.a * c.x, m.f + m.d * c.y)
         ctx.fillText(DIGITS[n], digits[n].dx, digits[n].dy)
       }
     ctx.restore()
     ctx.globalAlpha = 1
   }
 
-  private mines(now: number, g: Game, ox: number, oy: number, x0: number, y0: number, x1: number, y1: number) {
+  /** 1 while the mines of a lost board show, falling to 0 when they are taken away again. */
+  private blastLeft() {
+    return this.blast?.undo ? 1 - clamp((this.now - this.blast.undo) / 220, 0, 1) : 1
+  }
+
+  private mines(now: number, g: Game, { x0, y0, x1, y1, at }: Seen) {
     const { ctx, pal, camera: { s } } = this
-    const { at, origin } = this.blast!
-    const px = ox + ((origin % g.w) + 0.5) * s
-    const py = oy + (Math.floor(origin / g.w) + 0.5) * s
-    const ring = clamp((now - at) / 800, 0, 1)
+    const { at: since, origin, from } = this.blast!
+    const left = this.blastLeft()
+    if (left <= 0) {
+      this.blast = null
+      this.mineAt.fill(0)
+      return
+    }
+    const { x: px, y: py } = this.screen(from)
+    const ring = clamp((now - since) / 800, 0, 1)
     if (ring < 1 && !this.calm) {
       ctx.strokeStyle = css(pal.danger, (1 - ring) * 0.6)
       ctx.lineWidth = s * 0.36 * (1 - ring)
@@ -731,18 +1037,16 @@ export class Renderer {
     }
     for (let y = y0; y <= y1; y++)
       for (let x = x0; x <= x1; x++) {
-        const i = y * g.w + x
-        const t = this.mineAt[i] ? clamp((now - this.mineAt[i]) / 380, 0, 1) : 0
+        const i = at(x, y)
+        const t = i >= 0 && this.mineAt[i] ? clamp((now - this.mineAt[i]) / 380, 0, 1) : 0
         if (t <= 0) continue
         const flagged = g.state[i] === FLAG
-        const k = outBack(t)
-        const cx = ox + (x + 0.5) * s
-        const cy = oy + (y + 0.5) * s
+        const k = outBack(t) * left
+        const { x: cx, y: cy } = this.screen({ u: x, v: y })
         if (i === origin) {
-          const size = s * (1 - 2 * INSET) * lerp(0.7, 1, k)
-          ctx.fillStyle = css(pal.danger)
+          ctx.fillStyle = css(pal.danger, left)
           ctx.beginPath()
-          ctx.roundRect(cx - size / 2, cy - size / 2, size, size, s * this.inner)
+          this.tile(ctx, { u: x, v: y }, s * (1 - 2 * INSET) * lerp(0.7, 1, k), s * this.inner)
           ctx.fill()
         }
         ctx.save()
@@ -780,14 +1084,15 @@ export class Renderer {
     ctx.font = `650 20px ${FONT}`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    const { x, y } = this.widest(g)
+    // On a board that repeats, the words stay in the middle of the bright area.
+    const { x, y } = this.camera.wrap.x ? this.camera.view() : this.widest(g)
     ctx.fillText('Dig anywhere', ox + x * s, oy + y * s)
     ctx.globalAlpha = 1
   }
 
   /** The middle of a row that is wide enough for the prompt, as close to the centre of the board as possible. */
   private widest(g: Game) {
-    const mid = { x: g.w / 2, y: g.h / 2 }
+    const mid = { x: this.camera.w / 2, y: this.camera.h / 2 }
     if (!g.hole) return mid
     let best = mid, score = -Infinity
     for (let y = 0; y < g.h; y++)
@@ -802,24 +1107,18 @@ export class Renderer {
     return best
   }
 
-  private hintMarks(now: number, g: Game, ox: number, oy: number) {
-    const { ctx, pal, camera: { s } } = this
-    const { data, stage, at } = this.hint!
+  private hintMarks(now: number, seen: Seen) {
+    const { ctx, pal, camera: { x: ox, y: oy, s } } = this
+    const { data, stage, at, box: [l, t, r, b] } = this.hint!
     const age = now - at
     const show = outCubic(clamp(age / 320, 0, 1))
     const beat = this.calm ? 0.5 : 0.5 + 0.5 * Math.sin(age / 260)
-    const box = (i: number, grow: number) => {
-      const size = s * grow
+    const box = (p: Place, grow: number) => {
       ctx.beginPath()
-      ctx.roundRect(ox + ((i % g.w) + 0.5) * s - size / 2, oy + (Math.floor(i / g.w) + 0.5) * s - size / 2, size, size, s * this.round)
+      this.tile(ctx, p, s * grow, s * this.round)
     }
-    const around = data.sources.length && stage < 3 ? data.sources : [...data.wrong, ...data.safe, ...data.mines, ...data.sources]
     if (stage === 1) {
-      // The frame follows cell edges and stays on the board, so it never cuts through a number.
-      const xs = around.map((i) => i % g.w)
-      const ys = around.map((i) => Math.floor(i / g.w))
-      const l = Math.max(0, Math.min(...xs) - 1), r = Math.min(g.w, Math.max(...xs) + 2)
-      const t = Math.max(0, Math.min(...ys) - 1), b = Math.min(g.h, Math.max(...ys) + 2)
+      // The frame stays on the board and leaves a cell of space, so it never cuts through a number that matters.
       ctx.globalAlpha = show
       ctx.beginPath()
       ctx.roundRect(ox + l * s, oy + t * s, (r - l) * s, (b - t) * s, s * this.round)
@@ -836,18 +1135,18 @@ export class Renderer {
     ctx.globalAlpha = show
     ctx.lineWidth = Math.max(2, s * 0.06)
     ctx.strokeStyle = css(pal.fg)
-    for (const i of data.sources) {
-      box(i, lerp(1.3, 0.84, show))
+    for (const p of this.copies(seen, data.sources)) {
+      box(p, lerp(1.3, 0.84, show))
       ctx.fillStyle = css(pal.fg, 0.14)
       ctx.fill()
       ctx.stroke()
     }
     if (stage >= 3) {
-      const mark = (cells: number[], safe: boolean) => {
-        for (const i of cells) {
-          const cx = ox + ((i % g.w) + 0.5) * s
-          const cy = oy + (Math.floor(i / g.w) + 0.5) * s
-          box(i, lerp(1.4, 0.8 + beat * 0.08, show))
+      const mark = (cells: number[], safe: boolean, strength = 1) => {
+        ctx.globalAlpha = show * strength
+        for (const p of this.copies(seen, cells)) {
+          const { x: cx, y: cy } = this.screen(p)
+          box(p, lerp(1.4, 0.8 + beat * 0.08, show))
           ctx.fillStyle = css(safe ? pal.fg : pal.bg)
           ctx.fill()
           ctx.lineWidth = s * 0.09
@@ -863,6 +1162,9 @@ export class Renderer {
           ctx.stroke()
         }
       }
+      // What was settled before stays in sight, but steps back.
+      mark(data.known?.safe ?? [], true, 0.5)
+      mark(data.known?.mines ?? [], false, 0.6)
       mark(data.safe, true)
       mark([...data.mines, ...data.wrong], false)
     }

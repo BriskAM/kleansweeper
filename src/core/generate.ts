@@ -1,4 +1,4 @@
-import { neighbours } from './grid'
+import { gridOf } from './grid'
 import { rng } from './rng'
 import { solve, UNKNOWN } from './solver'
 import type { Config } from './game'
@@ -22,7 +22,8 @@ const COMPARE_MS = 120
 export function generate(cfg: Config, first: number, seed: number, noGuess: boolean, challenge: Challenge = 'any', budgetMs = 6000): Board {
   const { w, h, mines, hole } = cfg
   const size = w * h
-  const near = neighbours(w, h, hole)
+  const grid = gridOf(cfg)
+  const { near } = grid
   const rand = rng(seed)
   let zone = new Set([first, ...near[first]])
   const cells = hole ? size - hole.reduce((a, b) => a + b, 0) : size
@@ -54,7 +55,7 @@ export function generate(cfg: Config, first: number, seed: number, noGuess: bool
     // edge fixes that spot far faster than starting over.
     for (let k = 0; k < 150 && performance.now() < end; k++) {
       tries++
-      const { solved, cells, effort } = solve(map, w, h, first, hole)
+      const { solved, cells, effort } = solve(map, grid, first, hole)
       if (solved) {
         if (!best || (challenge === 'tricky' ? effort > best.effort : effort < best.effort))
           best = { mineMap: map, fair: true, tries, effort }
