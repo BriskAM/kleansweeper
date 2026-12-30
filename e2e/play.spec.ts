@@ -605,8 +605,12 @@ test('practice: wrong cells teach, right ones pay once, and progress stays', asy
   await page.getByRole('button', { name: 'Next puzzle' }).click()
   await expect(page.locator('.card').getByText('2 of 5')).toBeVisible()
   await settle(page)
-  await page.getByRole('button', { name: 'Show me' }).click()
+  // A double tap must not press the button that takes its place.
+  const at = (await page.getByRole('button', { name: 'Show me' }).boundingBox())!
+  for (let k = 0; k < 2; k++) await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2)
   await expect(page.locator('.card').getByText(/safe to dig/)).toBeVisible()
+  await expect(page.locator('.card').getByText('2 of 5')).toBeVisible()
+  await expect(page.locator('.card')).toBeFocused()
   await page.goBack()
   await page.waitForFunction(() => !(window as any).ks.game())
   await page.reload()

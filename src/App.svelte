@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { fade, fly, scale } from 'svelte/transition'
   import { cubicIn, cubicOut } from 'svelte/easing'
   import { FLAG, Game, HIDDEN, OPEN, type Change } from './core/game'
@@ -67,8 +67,6 @@
   let lesson = $state.raw<Lesson | null>(null)
   let lessonAt = $state(0)
   const lessonStep = $derived(lesson?.steps[lessonAt])
-  /** The mine that went off has nothing to do with this lesson, but the board still shows where it was. */
-  const elsewhere = $derived(!!lesson && !lesson.steps.some((s) => s.mines.includes(game!.exploded ?? -1)))
   /** The losing dig is one of several mines in this step, so the board marks it. */
   const ringed = $derived(!!lessonStep && lessonStep.mines.length > 1 && lessonStep.mines.includes(game!.exploded ?? -1))
   /** The game that is being watched. `guest` means it came from a link. */
@@ -646,6 +644,8 @@
       sync()
       if (g.status === 'won') minesLeft = 0
     }
+    // The last move is stored in tenths, and the result must not show another second than before.
+    seconds = f.seconds
   }
   async function watch() {
     const old = game
@@ -677,10 +677,12 @@
     begin(g, { level: 'shared', mode: f.mode, hints: 0, replay: true, first: f.first, moves: f.moves }, 0)
     run(f, true, r.show(true, ms(150)))
   }
-  const sameBoard = (a?: Uint8Array, b?: Uint8Array) => !!a && !!b && a.length === b.length && a.every((v, i) => v === b[i])
+  type Layout = { w: number; h: number; grid?: string; mineMap?: Uint8Array | null }
+  const sameBoard = (a: Layout, b: Layout) =>
+    a.w === b.w && a.h === b.h && a.grid === b.grid && !!a.mineMap && !!b.mineMap && a.mineMap.every((v, i) => v === b.mineMap![i])
   function playFilm() {
     const old = sessions.shared
-    if (!replacing && old && !sameBoard(old.board.mineMap ?? undefined, film!.film.mineMap)) replacing = true
+    if (!replacing && old && (old.seconds > 0 || !sameBoard(old.board, { ...film!.film.cfg, mineMap: film!.film.mineMap }))) replacing = true
     else again(true)
   }
   const thought = $derived(film && filmAt < film.beats.length ? film.beats[filmAt].thought : undefined)
@@ -847,7 +849,7 @@
     const s = decodeBoard(code)
     if (!s) return say('This link is damaged, so the board could not be opened.')
     // Opening the same link again keeps the game that was started from it.
-    if (!sameBoard(sessions.shared?.board.mineMap ?? undefined, s.board.mineMap ?? undefined)) {
+    if (!sessions.shared || !sameBoard(sessions.shared.board, s.board)) {
       sessions = { ...sessions, shared: s }
       saveGame(s)
     }
@@ -1001,7 +1003,17 @@
     r.wake()
   }
   /** The button that opened a card leaves with the last one, so the keyboard moves on to the new card. */
-  const takeFocus = (card: HTMLElement) => card.focus({ preventScroll: true })
+  const takeFocus = (card: HTMLElement) => {
+    // Behind an open panel nothing may take the focus away from it.
+    if (!untrack(() => sheet)) card.focus({ preventScroll: true })
+  }
+  /** Buttons that take the place of others wait a moment, so a double tap never presses the new one unread. */
+  const swapped = (el: HTMLElement) => {
+    takeFocus(el.closest<HTMLElement>('.card')!)
+    el.style.pointerEvents = 'none'
+    const t = setTimeout(() => (el.style.pointerEvents = ''), 280)
+    return () => clearTimeout(t)
+  }
   const ms = (n: number) => (calm ? 0 : n)
   /** Where the dock goes when it leaves: down on phones, to the side on wide screens. */
   const away = $derived(rail ? { x: ms(-24) } : { y: ms(14) })
@@ -1055,7 +1067,7 @@
   {#if scene === 'learn' && lesson && lessonStep}
     <div class="card hint low" bind:this={hintCard} tabindex="-1" {@attach takeFocus} in:fly|global={{ y: ms(28), duration: ms(280), delay: ms(lag), easing: cubicOut }} out:fly|global={{ y: ms(28), duration: ms(140), easing: cubicIn }}>
       <h2>{lessonAt ? 'Then' : 'Just before the mine'}{#if lesson.steps.length > 1}<small>{lessonAt + 1} of {lesson.steps.length}</small>{/if}</h2>
-      <p>{lessonStep.why} {lessonStep.result}{#if ringed} You dug the outlined one.{:else if elsewhere && !lessonAt} The outlined mine is the one that went off.{/if}</p>
+      <p>{lessonStep.why} {lessonStep.result}{ringed ? ' You dug the outlined one.' : ''}</p>
       <div>
         <button class="btn" onclick={toResult}>Done</button>
         {#if lessonAt < lesson.steps.length - 1}<button class="btn solid" onclick={() => { lessonAt++; showStep() }}>Next</button>
@@ -1075,8 +1087,8 @@
   {:else if scene === 'puzzle' && puzzle}
     <div class="card hint low" bind:this={hintCard} tabindex="-1" {@attach takeFocus} in:fly|global={{ y: ms(28), duration: ms(280), delay: ms(lag), easing: cubicOut }} out:fly|global={{ y: ms(28), duration: ms(140), easing: cubicIn }}>
       <h2>{puzzleDone ? 'Right' : TOPICS[puzzle.topic].name}<small>{#if puzzleDone && earned}<Icon name="bulb" size={17} /> +{earned / 10}{:else}{puzzle.n === null ? 'Extra' : `${puzzle.n + 1} of ${TOPICS[puzzle.topic].seeds.length}`}{/if}</small></h2>
-      <div class="stack fixed">{#key puzzleText}<p in:fade={{ duration: ms(160), delay: ms(110) }} out:fade={{ duration: ms(110) }}>{puzzleText}</p>{/key}</div>
-      <div class="stack">{#key `${puzzleDone} ${stepsLeft < 1}`}<div in:fade={{ duration: ms(160), delay: ms(110) }} out:fade={{ duration: ms(110) }}>
+      <div class="stack fixed">{#key puzzleText}<p in:fade={{ duration: ms(160), delay: ms(70) }} out:fade={{ duration: ms(90) }}>{puzzleText}</p>{/key}</div>
+      <div class="stack">{#key `${puzzleDone} ${stepsLeft < 1}`}<div {@attach swapped} in:fade={{ duration: ms(160), delay: ms(70) }} out:fade={{ duration: ms(90) }}>
         {#if puzzleDone}<button class="btn solid" onclick={() => practise(practice.next(solved, puzzle))}>Next puzzle</button>
         {:else}
           <button class="btn" onclick={() => practise(practice.next(solved, puzzle))}>Skip</button>
@@ -1092,7 +1104,7 @@
       {#if replacing}<p>Another shared game is paused. This one would replace it.</p>{/if}
       <div class="pair">
         <button class="btn" onclick={watch}>Watch again</button>
-        <button class="btn solid" onclick={playFilm}>{replacing ? 'Replace it' : 'Play this board'}</button>
+        {#key replacing}<button class="btn solid" {@attach swapped} onclick={playFilm}>{replacing ? 'Replace it' : 'Play this board'}</button>{/key}
       </div>
     </section>
   {:else if result}

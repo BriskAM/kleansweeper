@@ -394,7 +394,7 @@ export class Renderer {
     if (this.game!.state[i] !== HIDDEN) return this.nudge(i)
     this.refusal = { i, at: performance.now() }
     this.press.go(i, 1.3)
-    this.after(240, () => this.press.go(i, 0))
+    this.after(140, () => this.press.go(i, 0))
     this.keepBusy(performance.now() + 400)
     this.wake()
   }
