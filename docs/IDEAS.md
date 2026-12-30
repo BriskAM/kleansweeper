@@ -56,7 +56,7 @@ The payouts assume rough solve times of 1, 4, 12 and 30 minutes. They need tunin
 ## Look and feel
 
 - **Built:** mine and flag shapes, ten soft themes that follow the light or dark setting, your own colours, coloured numbers, and a tab icon that matches. The icon of an installed app cannot change with the theme, because phones fix it at install time.
-- Sound: soft, pitched by the number you open. This matters most on iPhone, which has no web vibration.
+- **Built:** soft sounds made in code, with no audio files. A cell plays its number, an open area climbs in time with the wave, and all notes share one five-note scale. Off until you switch it on.
 - Share a theme as a short code.
 - More shape sets, some unlocked by achievements, never for money.
 - Board textures and tile corner shapes.

@@ -8,6 +8,7 @@
   import { learn, Proofs, visible, type Lesson } from './core/lesson'
   import { TOPICS } from './core/puzzle'
   import { CHORD, CHORD_FLAG, DIG, MARK, pace, perform, type Beat, type Move } from './core/replay'
+  import { HELLO, HINT, NO, RIGHT, tune } from './core/tune'
   import type { View } from './render/camera'
   import { attachInput } from './render/input'
   import { centre } from './core/shape'
@@ -16,6 +17,7 @@
   import { makeBoard, warmUp } from './state/generator'
   import { earnAt, hints, price, reward, STARTING_HINTS } from './state/economy'
   import { setFavicon } from './state/favicon'
+  import { listen, play as sing, setSound } from './state/sound'
   import { dayBefore, daySeed, LEVELS, shaped, today, type Level } from './state/levels'
   import * as practice from './state/practice'
   import {
@@ -146,6 +148,13 @@
     document.documentElement.classList.toggle('calm', calm)
     r.wake()
   })
+  let sounded = settings.sound
+  $effect(() => {
+    setSound(settings.sound)
+    // Switching it on plays a few notes, so you know what you get.
+    if (settings.sound && !sounded) sing(HELLO)
+    sounded = settings.sound
+  })
   let shown: Palette | null = null
   $effect(() => {
     if (ready) r.setMarks(settings.mine, settings.flag)
@@ -160,6 +169,7 @@
     return t < 60 ? `${t}s` : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`
   }
   const buzz = (p: number | number[]) => settings.haptics && canVibrate && navigator.vibrate(p)
+  const hear = (c: Change, g: Game) => sing(tune(c, g.adj, g.status === 'won', calm ? 150 : 420))
   let toastTimer = 0
   function say(text: string) {
     toast = text
@@ -394,6 +404,7 @@
     bought = null
     focus = c.origin
     r.apply(c)
+    hear(c, g)
     if (c.exploded !== null) buzz([60, 40, 120])
     else if (g.status === 'won') buzz([20, 60, 20, 60, 40])
     else buzz(c.flagged.length ? 18 : 8)
@@ -449,7 +460,10 @@
       return move(settings.autoFlag ? CHORD_FLAG : CHORD, i)
     }
     if (how === 'flag') return move(MARK, i)
-    if (g.state[i] === FLAG) return r.nudge(i)
+    if (g.state[i] === FLAG) {
+      sing(NO)
+      return r.nudge(i)
+    }
     move(DIG, i)
   }
   /** Every move goes through here, so the game can be watched again later. */
@@ -489,6 +503,7 @@
       meta.hints++
       bought = { hint: h, stage }
     }
+    sing(HINT)
     hint = h
     hintStage = stage
     // The board makes room for the card, so the card has to exist first.
@@ -641,6 +656,7 @@
       if (g.status !== 'playing') ended = true
       r.tapped(f.moves[k][1])
       r.apply(c)
+      hear(c, g)
       sync()
       if (g.status === 'won') minesLeft = 0
     }
@@ -727,6 +743,7 @@
     if (!proofs.safe.includes(i)) {
       r.refuse(i)
       buzz([20, 40, 20])
+      sing(NO)
       puzzleText = g.state[i] === FLAG ? 'That mine is already marked.' : proofs.mines.includes(i) ? 'That one has to be a mine. Look for a cell that cannot be.' : 'Nothing proves that cell yet. Look for one you can be sure of.'
       spoken = puzzleText
       return
@@ -738,6 +755,8 @@
     g.status = 'playing'
     r.apply(c)
     buzz(12)
+    hear(c, g)
+    sing(RIGHT)
     puzzleDone = true
     puzzleText = steps[steps.length - 1].why
     const fresh = puzzle.n !== null && !practice.isSolved(solved, puzzle) && !helped
@@ -934,6 +953,7 @@
         return g.state[i] === OPEN ? (g.adj[i] ? g.near[i].filter((j) => g.state[j] === HIDDEN) : []) : [i]
       },
     })
+    const quiet = listen()
     const onResize = () => {
       wide = innerWidth > innerHeight
       insets()
@@ -970,6 +990,7 @@
     if (import.meta.env.DEV) Object.assign(window, { ks: { r, game: () => game } })
     return () => {
       detach()
+      quiet()
       clearInterval(timer)
       clearTimeout(idle)
       removeEventListener('resize', onResize)
@@ -1133,9 +1154,10 @@
       ['freeHints', 'Unlimited hints', 'Hints cost nothing. Wins still add to your balance.'],
       ['autoFlag', 'Flag from numbers', 'Tapping a number flags its neighbours when they must all be mines.'],
       ['dimDone', 'Fade finished numbers', 'Numbers with all their mines flagged step back.'],
+      ['sound', 'Sound', 'Soft notes when you dig, flag and win.'],
       ...(canVibrate ? [['haptics', 'Vibration', 'A light tap when you dig or flag.']] : []),
       ['calm', 'Reduce motion', 'Changes happen at once, without animation.'],
-    ] as ['freeHints' | 'autoFlag' | 'dimDone' | 'haptics' | 'calm', string, string][] as [k, name, text]}
+    ] as ['freeHints' | 'autoFlag' | 'dimDone' | 'haptics' | 'sound' | 'calm', string, string][] as [k, name, text]}
       <label class="row"><span><b>{name}</b><small>{text}</small></span><input type="checkbox" role="switch" bind:checked={settings[k]} /></label>
     {/each}
     <h3>Your save</h3>

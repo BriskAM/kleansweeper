@@ -1,3 +1,4 @@
+import { ripple } from '../core/tune'
 import { FLAG, HIDDEN, OPEN, type Change, type Game } from '../core/game'
 import type { Hint } from '../core/hint'
 import { HEX_ROW, HEX_TALL } from '../core/grid'
@@ -14,7 +15,6 @@ export interface Place { u: number; v: number }
 interface Seen { x0: number; y0: number; x1: number; y1: number; at: (u: number, v: number) => number }
 const DIGITS = '012345678'
 const OPEN_MS = 380
-const RIPPLE_MS = 32
 /** Flag inset, as a share of one cell. */
 const INSET = 0.07
 
@@ -260,7 +260,7 @@ export class Renderer {
     const g = this.game!
     const now = performance.now()
     for (const { i, dist } of c.opened) {
-      const at = now + (this.calm ? 0 : RIPPLE_MS * dist ** 0.92)
+      const at = now + (this.calm ? 0 : ripple(dist))
       this.openAt[i] = at
       this.keepBusy(at + OPEN_MS)
     }

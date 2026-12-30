@@ -11,6 +11,7 @@ import { decodeBoard, decodeFilm, encodeBoard, encodeFilm } from '../src/state/s
 import { learn, Proofs, visible } from '../src/core/lesson'
 import { makePuzzle, TOPICS } from '../src/core/puzzle'
 import { CHORD, DIG, MARK, pace, perform, type Move } from '../src/core/replay'
+import { tune, VOICES } from '../src/core/tune'
 import { parseProgress } from '../src/state/store'
 
 const board = (rows: string[]) => {
@@ -395,5 +396,36 @@ describe('watching a game', () => {
     expect(beats.reduce((a, b) => a + b.wait, 0)).toBeLessThan(13000)
     expect(beats.filter((b) => b.thought).map((b) => b.thought)).toEqual([25])
     expect(beats.indexOf(beats.reduce((a, b) => (b.wait > a.wait ? b : a)))).toBe(9)
+  })
+})
+
+describe('sound', () => {
+  const none = { origin: 0, opened: [], flagged: [], unflagged: [], exploded: null }
+  it('plays the number of a cell, and climbs as an area opens', () => {
+    const one = (n: number) => tune({ ...none, opened: [{ i: 0, dist: 0 }] }, [n], false)
+    expect(one(3)).toHaveLength(1)
+    expect(one(3)[0].rate).toBeGreaterThan(one(1)[0].rate)
+    const wave = tune({ ...none, opened: Array.from({ length: 40 }, (_, i) => ({ i, dist: i / 4 })) }, new Uint8Array(40), false)
+    expect(wave.length).toBeGreaterThan(3)
+    wave.slice(1).forEach((c, k) => {
+      expect(c.rate).toBeGreaterThan(wave[k].rate)
+      expect(c.at - wave[k].at).toBeGreaterThanOrEqual(50)
+    })
+  })
+  it('stays short and in range on the largest boards', () => {
+    const c = tune({ ...none, opened: Array.from({ length: 960 }, (_, i) => ({ i, dist: i / 16 })), flagged: Array.from({ length: 200 }, (_, i) => i) }, new Uint8Array(960), true)
+    expect(c.length).toBeLessThan(25)
+    for (const x of c) expect(Number.isFinite(x.rate) && x.rate >= 0.5 && x.rate <= 4.5 && x.at < 2000).toBe(true)
+  })
+  it('plays only the mine when a move hits one', () => {
+    expect(tune({ ...none, opened: [{ i: 1, dist: 1 }], exploded: 0 }, [0, 1], false).map((c) => c.voice)).toEqual(['boom'])
+  })
+  it('makes voices that start and end in silence, so nothing clicks', () => {
+    for (const [name, make] of Object.entries(VOICES)) {
+      const v = make()
+      expect(v.every(Number.isFinite), name).toBe(true)
+      expect(Math.max(...v.map(Math.abs)), name).toBeCloseTo(1, 5)
+      expect(Math.abs(v[0]) + Math.abs(v[v.length - 1]), name).toBeLessThan(0.001)
+    }
   })
 })

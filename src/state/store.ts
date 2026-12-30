@@ -30,6 +30,7 @@ export interface Settings {
   autoFlag: boolean
   dimDone: boolean
   haptics: boolean
+  sound: boolean
   calm: boolean
   /** Kinds of board that were explained once. */
   met: string[]
@@ -70,7 +71,7 @@ export type Records = Record<string, Record_>
 const DEFAULTS: Settings = {
   theme: 'pool', appearance: 'auto', own: { bg: '#1c2433', tile: '#7be0c3', fg: '#f4f7fb' }, mine: 'naval', flag: 'pennant',
   colourNumbers: false, gridLines: true, corners: 0.22, freeHints: false, level: 'easy', unusual: 'irregular', mode: 'fair', custom: { w: 12, h: 20, mines: 40 },
-  autoFlag: false, dimDone: true, haptics: true, calm: false, met: [], rev: 1,
+  autoFlag: false, dimDone: true, haptics: true, sound: false, calm: false, met: [], rev: 1,
 }
 const KEY = 'kleansweeper.settings'
 

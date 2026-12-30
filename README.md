@@ -22,6 +22,7 @@ A calm, smooth Minesweeper for phones and browsers. Free, open source, no ads, n
 - **Irregular boards.** Hearts, rings, moons, cats, lakes and random islands, still solvable without guessing.
 - **Daily board.** One shaped board a day, the same for everyone with the same date, with a streak.
 - **Make it yours.** Ten soft themes, each with a light and a dark version, your own colours, optional grid lines, four corner styles, and a choice of mine and flag shapes. The browser tab icon follows your choice.
+- **Soft sounds.** Digs play wooden notes that climb as an area opens. Switch them on in Settings.
 - **Any screen.** Phone, tablet and PC layouts, with touch, mouse wheel and full keyboard play.
 
 ## Install as an app
