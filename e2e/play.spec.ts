@@ -400,3 +400,54 @@ test('flagging from numbers is off until you choose it', async ({ page }) => {
   await page.getByRole('button', { name: 'Settings' }).click()
   await expect(toggle).toBeChecked()
 })
+
+test('zooming out past the whole board stays, and a tap on tiny tiles goes closer instead of digging', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Extreme/ }).click()
+  await page.locator('.on').getByRole('button', { name: 'Play', exact: true }).click()
+  await page.waitForFunction(() => (window as any).ks.game())
+  await settle(page)
+  // Two fingers that close, sent by hand because Playwright has no pinch.
+  const pinch = () => page.evaluate(async () => {
+    const c = document.querySelector('canvas')!
+    c.setPointerCapture = () => {}
+    const send = (t: string, id: number, y: number) => c.dispatchEvent(new PointerEvent(t, { pointerId: id, pointerType: 'touch', clientX: innerWidth / 2, clientY: innerHeight / 2 + y, bubbles: true, cancelable: true }))
+    send('pointerdown', 5, -200)
+    send('pointerdown', 6, 200)
+    for (let d = 190; d >= 30; d -= 10) {
+      send('pointermove', 5, -d)
+      send('pointermove', 6, d)
+      await new Promise(requestAnimationFrame)
+    }
+    send('pointerup', 5, -30)
+    send('pointerup', 6, 30)
+  })
+  const cam = () => page.evaluate(() => {
+    const { r, game } = (window as any).ks, c = r.camera
+    return { size: c.s / c.fitSize(), s: c.s, comfort: c.comfort, off: Math.abs(c.x + (game().w * c.s) / 2 - innerWidth / 2) }
+  })
+  await pinch()
+  await settle(page)
+  const out = await cam()
+  expect(out.size).toBeCloseTo(0.5, 1)
+  expect(out.off).toBeLessThan(1)
+  await page.screenshot({ path: `test-results/zoomed-out-${test.info().project.name}.png` })
+  await page.touchscreen.tap(...(await spot(page, 500)))
+  await settle(page)
+  expect((await look(page)).status).toBe('ready')
+  expect((await cam()).s).toBeGreaterThanOrEqual(out.comfort - 0.1)
+  await page.touchscreen.tap(...(await spot(page, 500)))
+  await expect.poll(async () => (await look(page)).status).toBe('playing')
+  // The small view is kept with a paused game.
+  await settle(page)
+  await pinch()
+  await pinch()
+  await settle(page)
+  expect((await cam()).size).toBeCloseTo(0.5, 1)
+  await page.getByLabel('Pause and go to menu').click()
+  await page.waitForFunction(() => !(window as any).ks.game())
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await page.waitForFunction(() => (window as any).ks.game())
+  await settle(page)
+  expect((await cam()).size).toBeCloseTo(0.5, 1)
+})

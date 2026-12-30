@@ -37,6 +37,16 @@ export class Camera {
     return Math.min(a.w / this.w, a.h / this.h, 68)
   }
 
+  /** As far out as you can go: the whole board at half its size, with space around it. */
+  minSize() {
+    return this.fitSize() * 0.5
+  }
+
+  /** Zoomed out so far that a tap could easily hit the wrong tile. */
+  get tiny() {
+    return this.s < this.fitSize() * 0.95 && this.s < this.comfort * 0.6
+  }
+
   playSize() {
     return Math.max(this.fitSize(), this.comfort)
   }
@@ -67,7 +77,7 @@ export class Camera {
 
   show(v: View) {
     const a = this.area
-    this.glide(0, 0, clamp(v.s, this.fitSize(), MAX_CELL), v, { x: a.x + a.w / 2, y: a.y + a.h / 2 })
+    this.glide(0, 0, clamp(v.s, this.minSize(), MAX_CELL), v, { x: a.x + a.w / 2, y: a.y + a.h / 2 })
   }
 
   stop() {
@@ -114,7 +124,7 @@ export class Camera {
   /** Bring a block of cells into the free area, zooming out if it is too big to fit. */
   revealBox(now: number, ms: number, l: number, t: number, r: number, b: number) {
     const a = this.area
-    const s = Math.min(this.s, a.w / (r - l), a.h / (b - t))
+    const s = Math.min(Math.max(this.s, Math.min(this.fitSize(), this.comfort)), a.w / (r - l), a.h / (b - t))
     // Zoom around the middle of the free area, then move only as far as needed.
     const mx = a.x + a.w / 2, my = a.y + a.h / 2
     const x = mx - ((mx - this.x) / this.s) * s, y = my - ((my - this.y) / this.s) * s
@@ -125,7 +135,7 @@ export class Camera {
   }
 
   zoomAt(px: number, py: number, s: number) {
-    const n = clamp(s, this.fitSize() * 0.8, MAX_CELL)
+    const n = clamp(s, this.minSize() * 0.8, MAX_CELL)
     this.x = px - ((px - this.x) / this.s) * n
     this.y = py - ((py - this.y) / this.s) * n
     this.s = n
@@ -135,7 +145,7 @@ export class Camera {
   smoothZoom(px: number, py: number, factor: number) {
     this.move = null
     const from = this.zoomTo?.s ?? this.s
-    this.zoomTo = { px, py, s: clamp(from * factor, this.fitSize(), MAX_CELL) }
+    this.zoomTo = { px, py, s: clamp(from * factor, this.minSize(), MAX_CELL) }
   }
 
   /** Drag with a finger. Past the edge the board follows less and less. */
@@ -175,7 +185,7 @@ export class Camera {
       this.zoomAt(z.px, z.py, this.s * (z.s / this.s) ** (1 - Math.exp(-dt * 16)))
       if (Math.abs(z.s / this.s - 1) < 0.002) this.zoomTo = null
       busy = true
-    } else if (this.s < this.fitSize() * 0.995) {
+    } else if (this.s < this.minSize() * 0.995) {
       this.smoothZoom(this.vw / 2, this.vh / 2, 1)
       return true
     }

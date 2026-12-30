@@ -284,7 +284,8 @@
     if (!game || cell < 0) return
     const cam = r.camera
     const s = cam.playSize()
-    if (s <= cam.s * 1.15) return
+    // A size that is easy to hit was chosen by the player, so it stays.
+    if (cam.s >= cam.comfort || s <= cam.s * 1.15) return
     const at = { x: (cell % game.w) + 0.5, y: Math.floor(cell / game.w) + 0.5 }
     cam.glide(performance.now(), calm ? 0 : 900, s, at, { x: innerWidth / 2, y: innerHeight / 2 })
     r.wake()
@@ -393,6 +394,8 @@
     if (g.state[i] === FLAG) return r.nudge(i)
     done(g.dig(i))
   }
+  /** On very small tiles a tap goes closer first, so it never digs the wrong one. */
+  const touch = (i: number, how: 'dig' | 'flag') => (r.camera.tiny && !ended ? zoomToPlay(i) : act(i, how))
   const other = () => (tool === 'dig' ? 'flag' : 'dig')
 
   function setWallet(v: number) {
@@ -606,8 +609,8 @@
 
     const detach = attachInput(canvas, r, {
       active: () => screen === 'game' && !leaving && !making && game !== null && !(r.unfolding && game.status === 'playing'),
-      tap: (i) => act(i, tool),
-      alt: (i) => act(i, other()),
+      tap: (i) => touch(i, tool),
+      alt: (i) => touch(i, other()),
       sinks: (i) => {
         const g = game!
         if (g.status !== 'playing' && g.status !== 'ready') return []
@@ -618,9 +621,11 @@
       wide = innerWidth > innerHeight
       insets()
       const cam = r.camera
-      const fitted = Math.abs(cam.s - cam.fitSize()) < 0.5
+      const fit = cam.fitSize()
+      const fitted = Math.abs(cam.s - fit) < 0.5
+      const smaller = cam.s < fit
       r.resize()
-      if (game && (fitted || ended || status === 'ready')) cam.fit()
+      if (game && (fitted || (!smaller && cam.s < cam.fitSize()) || ended || status === 'ready')) cam.fit()
       r.wake()
     }
     let last = performance.now()
