@@ -28,6 +28,12 @@ test('is silent until it is switched on, then plays moves', async ({ page }) => 
   await page.getByRole('button', { name: 'Settings' }).click()
   const box = page.getByRole('switch', { name: /^Sound/ })
   await box.click()
+  // Some test machines have no sound device, and there the clock of an audio context never starts.
+  const works = await page.evaluate(() => {
+    const c = new AudioContext()
+    return Promise.race([c.resume().then(() => true), new Promise<boolean>((ok) => setTimeout(() => ok(false), 3000))]).finally(() => void c.close())
+  })
+  test.skip(!works, 'This machine cannot play sound')
   await expect.poll(() => heard(page)).toBe(3)
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
   await page.getByRole('button', { name: /Resume|Continue/ }).first().click()

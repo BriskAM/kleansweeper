@@ -151,8 +151,8 @@
   let sounded = settings.sound
   $effect(() => {
     setSound(settings.sound)
-    // Switching it on plays a few notes, so you know what you get.
-    if (settings.sound && !sounded) sing(HELLO)
+    // Switching it on plays a few notes, so you know what you get. The sound system may need a moment to start.
+    if (settings.sound && !sounded) sing(HELLO, 2000)
     sounded = settings.sound
   })
   let shown: Palette | null = null

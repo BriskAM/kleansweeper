@@ -70,14 +70,14 @@ function wake() {
 }
 const rest = () => void ctx?.suspend().catch(() => {})
 
-export function play(cues: Cue[]) {
+/** `patience` is how late the sound may be, in milliseconds. After a move, a late sound is worse than none. */
+export function play(cues: Cue[], patience = 180) {
   if (!on || !cues.length) return
   wake()
   if (!ctx) return
   if (ctx.state === 'running') return put(ctx, out, cues)
-  // A sound that comes late is worse than none.
   const asked = performance.now()
-  ctx.resume().then(() => performance.now() - asked < 180 && put(ctx!, out, cues), () => {})
+  ctx.resume().then(() => performance.now() - asked < patience && put(ctx!, out, cues), () => {})
 }
 
 export function setSound(v: boolean) {
