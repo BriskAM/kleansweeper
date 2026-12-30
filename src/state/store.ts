@@ -26,6 +26,8 @@ export interface Settings {
   dimDone: boolean
   haptics: boolean
   calm: boolean
+  /** Goes up when a default changes for people who already play. */
+  rev: number
 }
 
 export interface SavedGame {
@@ -59,14 +61,17 @@ export type Records = Record<string, Record_>
 const DEFAULTS: Settings = {
   theme: 'pool', appearance: 'auto', own: { bg: '#1c2433', tile: '#7be0c3', fg: '#f4f7fb' }, mine: 'naval', flag: 'pennant',
   colourNumbers: false, gridLines: true, corners: 0.22, freeHints: false, level: 'easy', mode: 'fair', custom: { w: 12, h: 20, mines: 40 },
-  autoFlag: true, dimDone: true, haptics: true, calm: false,
+  autoFlag: false, dimDone: true, haptics: true, calm: false, rev: 1,
 }
 const KEY = 'kleansweeper.settings'
 
 /** Settings are small and needed before the first frame, so they live in localStorage. */
 export function loadSettings(): Settings {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}')
+    // Flagging from numbers used to be on for everyone, so an old "on" was not a choice.
+    if (!saved.rev) delete saved.autoFlag
+    return { ...DEFAULTS, ...saved, rev: DEFAULTS.rev }
   } catch {
     return { ...DEFAULTS }
   }

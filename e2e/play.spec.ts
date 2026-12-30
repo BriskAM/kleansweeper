@@ -377,3 +377,26 @@ test('daily: opens by itself, pays once, and remembers that it is done', async (
   await expect.poll(async () => (await look(page))?.status).toBe('playing')
   expect((await look(page)).mines!.join('')).toBe(map)
 })
+
+test('flagging from numbers is off until you choose it', async ({ page }) => {
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('kleansweeper.settings')!))
+  const toggle = page.getByRole('switch', { name: /Flag from numbers/ })
+  await page.goto('/')
+  await expect.poll(async () => (await saved())?.autoFlag).toBe(false)
+  // Someone who played before this was off by default.
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('kleansweeper.settings')!)
+    delete s.rev
+    localStorage.setItem('kleansweeper.settings', JSON.stringify({ ...s, autoFlag: true, theme: 'fern' }))
+  })
+  await page.reload()
+  await expect.poll(async () => (await saved()).autoFlag).toBe(false)
+  expect((await saved()).theme).toBe('fern')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await expect.poll(async () => (await saved()).autoFlag).toBe(true)
+  await page.reload()
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await expect(toggle).toBeChecked()
+})
