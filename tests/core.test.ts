@@ -313,6 +313,8 @@ describe('lessons', () => {
         g.dig(mines[seed % mines.length])
         const lesson = learn(g, g.exploded!)
         expect(lesson.steps.length).toBeGreaterThan(0)
+        // It never calls a mine a guess when the numbers prove it.
+        expect(/guess|luck/.test(lesson.verdict)).toBe(!proofs.has(g.exploded!))
       }
   }, 30000)
   it('find the wrong flag behind a tap on a number', () => {
@@ -382,6 +384,9 @@ describe('watching a game', () => {
       if (f) expect(['won', 'lost']).toContain(f.won ? 'won' : 'lost')
     }
     expect(decodeFilm(encodeFilm(g, 40, 'fair', [...moves, [CHORD, 40, 9999]], 1))).toBeNull()
+    // A cell number that only fits the board after it is cut to 32 bits.
+    expect(decodeFilm('AQQEAAAACIAKgYCAgAgBPAE')).toBeNull()
+    for (const cell of [2 ** 29, 2 ** 30 + 1, g.size]) expect(decodeFilm(encodeFilm(g, 40, 'fair', [moves[0], [MARK, cell, 1], ...moves.slice(1)], 1))).toBeNull()
   })
   it('is quick, and stops longest where the player thought longest', () => {
     const { moves } = record()

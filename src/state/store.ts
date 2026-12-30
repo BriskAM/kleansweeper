@@ -191,7 +191,7 @@ function parseGame(s: SavedGame): SavedGame {
   const { grid } = s.board
   const whole = !hole || (hole.length === w * h && hole.every((v, i) => v === 0 || (v === 1 && state[i] === 1 && !mineMap[i])))
   const ok = whole && (grid === undefined || (KINDS.includes(grid) && !hole)) && SLOTS.includes(s.level) && [w, h, mines, s.seconds, s.hints, s.first].every(count) && w <= 60 && h <= 60 &&
-    mineMap.length === w * h && state.length === w * h && s.first < w * h &&
+    mineMap.length === w * h && state.length === w * h && Number.isInteger(s.first) && s.first < w * h &&
     mineMap.every((m) => m <= 1) && state.every((v) => v <= 2) &&
     mineMap.reduce((a, b) => a + b, 0) === mines && !state.some((v, i) => v === 1 && mineMap[i])
   if (!ok) throw new Error('Damaged paused game')
@@ -199,7 +199,7 @@ function parseGame(s: SavedGame): SavedGame {
     board: { w, h, mines, mineMap, state, status: 'playing', exploded: null, ...(grid && { grid }), ...(hole && { hole, shape: String(s.board.shape ?? '').slice(0, 20) || undefined }) },
     level: s.level, mode: s.mode === 'classic' ? 'classic' : 'fair', seconds: s.seconds, hints: s.hints, replay: !!s.replay, first: s.first,
     ...(typeof s.day === 'string' && { day: s.day }),
-    ...(Array.isArray(s.moves) && s.moves.every((m) => Array.isArray(m) && m.length === 3 && m.every(count) && m[0] < 4 && m[1] < w * h) && { moves: s.moves }),
+    ...(Array.isArray(s.moves) && s.moves.every((m) => Array.isArray(m) && m.length === 3 && m.every(count) && m.every(Number.isInteger) && m[0] < 4 && m[1] < w * h) && { moves: s.moves }),
   }
 }
 

@@ -82,7 +82,10 @@ export function learn(g: Game, last: number): Lesson {
     const steps = proofs.explain(i)
     if (!best.length || steps.length < best.length) best = steps
   }
+  if (proofs.has(hit)) return best.length
+    ? { verdict: 'That mine could be worked out, but another cell was easier.', steps: best }
+    : { verdict: 'That mine could be worked out, in many steps.', steps: proofs.explain(hit) }
   return best.length
     ? { verdict: 'That was a guess, but another cell was safe.', steps: best }
-    : { verdict: 'Nothing could be proved here. That was bad luck.', steps: [] }
+    : { verdict: 'No safe cell could be proved here. That was bad luck.', steps: [] }
 }

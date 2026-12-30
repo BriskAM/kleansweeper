@@ -14,7 +14,7 @@ export function playOut(cfg: Config, mineMap: Uint8Array, moves: Move[]): Game |
   const g = new Game(cfg)
   g.setMines(mineMap)
   for (const m of moves) {
-    if (g.status !== 'playing') return null
+    if (g.status !== 'playing' || !Number.isInteger(m[1]) || m[1] < 0 || m[1] >= g.size) return null
     const c = perform(g, m)
     if (!c.opened.length && !c.flagged.length && !c.unflagged.length && c.exploded === null) return null
   }

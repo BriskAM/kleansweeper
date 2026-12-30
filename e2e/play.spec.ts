@@ -498,12 +498,14 @@ test('endless boards come round again: a copy past the edge is the same cell', a
   const cells = await page.evaluate(() => {
     const { r, game } = (window as any).ks, c = r.camera, g = game()
     const cell = (u: number, v: number) => r.cellAt(c.x + (u + 0.5) * c.s, c.y + (v + 0.5) * c.s)
-    return { right: cell(g.w, 0), left: cell(-1, 2), twice: cell(2 * g.w, 0), above: cell(3, -1), w: g.w, h: g.h }
+    return { right: cell(g.w, 0), left: cell(-1, 2), twice: g.grid.at(2 * g.w, 0), far: cell(-2, 2), above: cell(3, -1), w: g.w, h: g.h }
   })
   const { w, h } = cells
   expect(cells.right).toBe((h - 1) * w)
   expect(cells.left).toBe((h - 3) * w + w - 1)
   expect(cells.twice).toBe(0)
+  // That copy has faded away completely, so a tap there does nothing.
+  expect(cells.far).toBeNull()
   expect(cells.above).toBeNull()
   // Drag far past the edge. The loop still comes to rest, with whole cells in the bright area.
   await page.evaluate(async () => {
@@ -631,4 +633,74 @@ test('a hint near the join frames the cells that are on screen', async ({ page }
     return bad
   })
   expect(off).toEqual([])
+})
+
+test('without motion a loss is explained too, and playing on does not spoil the daily', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Daily/ }).click()
+  await page.locator('.on').getByRole('button', { name: 'Play', exact: true }).click()
+  await expect.poll(async () => (await look(page))?.status).toBe('playing')
+  const lose = async () => {
+    const mine = await page.evaluate(() => { const g = (window as any).ks.game(); return [...g.state.keys()].find((i: number) => g.isMine(i) && g.near[i].some((j: number) => g.state[j] === 1)) })
+    await tapCell(page, mine)
+  }
+  await lose()
+  await page.getByRole('button', { name: 'See why' }).click()
+  await expect(page.locator('.card.low')).toBeFocused()
+  const next = page.getByRole('button', { name: 'Next' })
+  while (await next.count()) await next.click()
+  await page.getByRole('button', { name: 'Play on from here' }).click()
+  await lose()
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect.poll(async () => (await look(page)).status).toBe('playing')
+  for (let i = (await winNow(page))[0]; i !== undefined; i = (await winNow(page))[0]) await tapCell(page, i)
+  await expect(page.getByText('You earned 1 hint.')).toBeVisible()
+})
+
+test('leaving a puzzle with marks on it lets the loop sleep', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Practice/ }).click()
+  await page.locator('.on').getByRole('button', { name: 'Play', exact: true }).click()
+  await page.getByRole('button', { name: 'Show me' }).click()
+  await page.waitForTimeout(300)
+  await page.goBack()
+  await page.waitForFunction(() => !(window as any).ks.game())
+  await settle(page)
+})
+
+test('a film on a phone on its side makes room for its result, and asks before it replaces a paused game', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 })
+  await start(page)
+  await firstDig(page, 40)
+  await clear(page)
+  const [film, board] = await page.evaluate(async () => {
+    const { encodeFilm, encodeBoard } = await import('/src/state/share.ts' as string)
+    const { Game } = await import('/src/core/game.ts' as string)
+    const g = (window as any).ks.game()
+    const first = [...g.state.keys()].find((i: number) => !g.adj[i] && !g.mineMap[i])
+    const n = new Game(g.config())
+    n.setMines(g.mineMap)
+    const moves = [[0, first, 0]]
+    n.dig(first)
+    for (let i = 0; n.status === 'playing'; i++) if (!n.mineMap[i] && !n.state[i]) { n.dig(i); moves.push([0, i, moves.length * 2]) }
+    // Another board: the same one upside down.
+    const o = new Game(g.config())
+    o.setMines(Uint8Array.from(g.mineMap).reverse())
+    return [encodeFilm(n, first, 'fair', moves, 5), encodeBoard(o, g.size - 1 - first, 'fair')]
+  })
+  await page.goto('about:blank')
+  await page.goto('/#b=' + board)
+  await expect(page.getByText('Someone sent you this one')).toBeVisible()
+  await page.goto('about:blank')
+  await page.goto('/#r=' + film)
+  const play = page.getByRole('button', { name: 'Play this board' })
+  await expect(play).toBeVisible({ timeout: 15000 })
+  await settle(page)
+  const gap = await page.evaluate(() => { const c = (window as any).ks.r.camera; return document.querySelector('.card.end')!.getBoundingClientRect().top - (c.y + c.h * c.s) })
+  expect(gap).toBeGreaterThanOrEqual(0)
+  await play.click()
+  await expect(page.getByText('Another shared game is paused')).toBeVisible()
+  await page.getByRole('button', { name: 'Replace it' }).click()
+  await expect.poll(async () => (await look(page)).status).toBe('playing')
 })

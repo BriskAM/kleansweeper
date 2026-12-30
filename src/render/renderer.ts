@@ -223,7 +223,8 @@ export class Renderer {
 
   clear() {
     this.game = null
-    this.stage = this.ghost = null
+    this.stage = this.ghost = this.hint = null
+    this.hush = { x: 0, to: 0 }
     this.later = []
     this.wake()
   }
@@ -414,6 +415,10 @@ export class Renderer {
   cellAt(px: number, py: number): number | null {
     const g = this.game
     if (!g) return null
+    // On a board that repeats, a copy counts only while it can still be seen.
+    const { wrap, w, h, s, middle } = this.camera
+    if (wrap.x && Math.abs(px - middle.x) > (w / 2 + 1) * s) return null
+    if (wrap.y && Math.abs(py - middle.y) > (h / 2 + 1) * s) return null
     const x = (px - this.camera.x) / this.camera.s
     const y = (py - this.camera.y) / this.camera.s
     if (!this.hex) {

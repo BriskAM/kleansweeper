@@ -121,8 +121,9 @@ export function decodeFilm(code: string): Film | null {
     while (at < bytes.length) {
       const v = take()
       time += take()
-      moves.push([v & 3, v >> 2, time])
-      if (moves.length > MOST_MOVES || v >> 2 >= p.map.length) return null
+      // Not `v & 3` and `v >> 2`: those cut a large number down to 32 bits, and it would look valid.
+      moves.push([v % 4, Math.floor(v / 4), time])
+      if (moves.length > MOST_MOVES) return null
     }
     const end = playOut(p.cfg, p.map, moves)
     if (!end || (end.status !== 'won' && end.status !== 'lost')) return null
